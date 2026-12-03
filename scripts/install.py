@@ -39,11 +39,7 @@ def _stage_payload(stage_dir: Path):
 
 def _install_codex(args, home: Path) -> Path:
     destination=args.dest.expanduser().resolve()
-    if destination==SOURCE or destination.is_relative_to(SOURCE):
-        raise RuntimeError('Installation destination must be outside the source directory')
     plugin=destination/'plugins/subagent-pi'
-    if plugin.exists() and not args.force:
-        raise RuntimeError('Already installed. Drain the daemon and use --force for an explicit replacement.')
     destination.mkdir(parents=True,exist_ok=True)
     (destination/'plugins').mkdir(exist_ok=True)
     stage=Path(tempfile.mkdtemp(prefix='.subagent-pi-stage-',dir=destination))
@@ -77,10 +73,6 @@ def _install_codex(args, home: Path) -> Path:
 
 def _install_agy(args, home: Path) -> Path:
     plugin=args.agy_dest.expanduser().resolve()
-    if plugin==SOURCE or plugin.is_relative_to(SOURCE):
-        raise RuntimeError('AGY installation destination must be outside the source directory')
-    if plugin.exists() and not args.force:
-        raise RuntimeError(f'AGY plugin already installed at {plugin}. Drain the daemon and use --force for an explicit replacement.')
     plugin.parent.mkdir(parents=True,exist_ok=True)
     stage=Path(tempfile.mkdtemp(prefix='.subagent-pi-agy-stage-',dir=plugin.parent))
     backup=plugin.parent/f'.subagent-pi-backup-{os.getpid()}'
@@ -126,14 +118,51 @@ def _install_agy(args, home: Path) -> Path:
     return plugin
 
 
+def _is_existing_subagent_cli(bin_dir: Path) -> bool:
+    if IS_WINDOWS:
+        ps=bin_dir/'subagent-pi.ps1'
+        if not ps.is_file() or not (bin_dir/'subagent-pi.cmd').is_file():
+            return False
+        try:
+            body=ps.read_text(encoding='utf-8-sig',errors='ignore')
+        except OSError:
+            return False
+        return 'bin\\subagent-pi' in body or 'bin/subagent-pi' in body
+    link=bin_dir/'subagent-pi'
+    if not link.is_symlink():
+        return False
+    try:
+        resolved=link.resolve()
+    except OSError:
+        return False
+    return resolved.is_file() and resolved.name=='subagent-pi' and resolved.parent.name=='bin'
+
+
+def _preflight_cli(args, cli_owner: Path) -> tuple[bool, Path]:
+    bin_dir=args.bin_dir.expanduser().resolve()
+    if IS_WINDOWS:
+        link, ps = bin_dir/'subagent-pi.cmd', bin_dir/'subagent-pi.ps1'
+        if (link.exists() or ps.exists()) and not args.force:
+            if _is_existing_subagent_cli(bin_dir):
+                return False, link
+            raise RuntimeError(f'{link if link.exists() else ps} already exists; use --force to replace it')
+        return True, link
+    link=bin_dir/'subagent-pi'
+    if link.exists() or link.is_symlink():
+        same=link.is_symlink() and link.resolve()==(cli_owner/'bin/subagent-pi').resolve()
+        if not same and not args.force:
+            if _is_existing_subagent_cli(bin_dir):
+                return False, link
+            raise RuntimeError(f'{link} already exists. Refusing to replace it without --force.')
+    return True, link
+
+
 def _install_cli(args, plugin: Path) -> Path:
     entry=str(plugin/'bin/subagent-pi')
     bin_dir=args.bin_dir.expanduser().resolve(); bin_dir.mkdir(parents=True,exist_ok=True)
     if IS_WINDOWS:
         link=bin_dir/'subagent-pi.cmd'
-        if link.exists() and not args.force: raise RuntimeError(f'{link} already exists; use --force to replace it')
         ps=bin_dir/'subagent-pi.ps1'
-        if ps.exists() and not args.force: raise RuntimeError(f'{ps} already exists; use --force to replace it')
         quote=lambda value: "'"+str(value).replace("'","''")+"'"
         # ProcessStartInfo bypasses Windows PowerShell's lossy native-argument
         # binder. Quote each argument using the Windows CRT rules, including "".
@@ -158,8 +187,6 @@ def _install_cli(args, plugin: Path) -> Path:
         return link
     link=bin_dir/'subagent-pi'
     if link.exists() or link.is_symlink():
-        same=link.is_symlink() and link.resolve()==(plugin/'bin/subagent-pi').resolve()
-        if not same and not args.force: raise RuntimeError(f'{link} already exists. Refusing to replace it without --force.')
         link.unlink()
     link.symlink_to(plugin/'bin/subagent-pi')
     return link
@@ -171,14 +198,27 @@ def install(args):
     home=args.state_home.expanduser().resolve() if args.state_home else state_home()
     want_codex=args.target in ('codex','both')
     want_agy=args.target in ('agy','both')
-    if args.force:
-        if (want_codex and (args.dest.expanduser().resolve()/'plugins/subagent-pi').exists()) or (want_agy and args.agy_dest.expanduser().resolve().exists()):
-            _check_daemon_stopped(home)
+    codex_dest=args.dest.expanduser().resolve()
+    codex_target=codex_dest/'plugins/subagent-pi'
+    agy_target=args.agy_dest.expanduser().resolve()
+    if want_codex:
+        if codex_dest==SOURCE or codex_dest.is_relative_to(SOURCE):
+            raise RuntimeError('Installation destination must be outside the source directory')
+        if codex_target.exists() and not args.force:
+            raise RuntimeError('Already installed. Drain the daemon and use --force for an explicit replacement.')
+    if want_agy:
+        if agy_target==SOURCE or agy_target.is_relative_to(SOURCE):
+            raise RuntimeError('AGY installation destination must be outside the source directory')
+        if agy_target.exists() and not args.force:
+            raise RuntimeError(f'AGY plugin already installed at {agy_target}. Drain the daemon and use --force for an explicit replacement.')
+    write_cli, existing_cli = _preflight_cli(args, codex_target if want_codex else agy_target)
+    if args.force and ((want_codex and codex_target.exists()) or (want_agy and agy_target.exists())):
+        _check_daemon_stopped(home)
     codex_plugin=_install_codex(args, home) if want_codex else None
     agy_plugin=_install_agy(args, home) if want_agy else None
     cli_owner=codex_plugin or agy_plugin
     assert cli_owner is not None
-    link=_install_cli(args, cli_owner)
+    link=_install_cli(args, cli_owner) if write_cli else existing_cli
     if args.pi:
         pi=Path(args.pi).expanduser().resolve()
         if not pi.is_file() or not os.access(pi,os.X_OK): raise RuntimeError(f'Pi executable is not executable: {pi}')

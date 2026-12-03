@@ -208,7 +208,10 @@ def referenced_env_names(servers: list[dict]) -> set[str]:
     return names
 
 
-def scope_source_snapshot(home: Path, environ: dict, host: str | None = None) -> dict:
+def scope_source_snapshot(home: Path, environ: dict, host: str | None = None,
+                          explicit_host: str | None = None,
+                          codex_home: str | None = None,
+                          agy_home: str | None = None) -> dict:
     """Trusted client-side snapshot for scope binding (CLI launcher and host-spawned
     MCP adapter). With the inheritance master switch off this binds ONLY the base
     worker environment: no host directory is read, so an invalid or missing
@@ -220,9 +223,12 @@ def scope_source_snapshot(home: Path, environ: dict, host: str | None = None) ->
     child_env = inh.get('child_env', [])
     if not inh.get('enabled', True):
         return {'env': capture_scope_env(None, environ, extra_names=child_env)}
-    effective_host = resolve_host_source(inh, source_host=host)
+    inferred_explicit = explicit_host if explicit_host in ('codex', 'agy') else ('agy' if agy_home else ('codex' if codex_home else None))
+    effective_host = resolve_host_source(inh, explicit_host=inferred_explicit, source_host=host)
     if effective_host == 'agy':
-        resolve_agy_home(inh, {'ANTIGRAVITY_CONFIG_DIR': environ.get('ANTIGRAVITY_CONFIG_DIR')})
+        resolve_agy_home({**inh, 'agy_home': agy_home or inh.get('agy_home')},
+                         {'ANTIGRAVITY_CONFIG_DIR': environ.get('ANTIGRAVITY_CONFIG_DIR')})
         return {'env': capture_scope_env(None, environ, extra_names=child_env, base_keys=AGY_SNAPSHOT_ENV_KEYS)}
-    codex_home, _ = resolve_codex_home(inh, {'CODEX_HOME': environ.get('CODEX_HOME')})
-    return {'env': capture_scope_env(codex_home, environ, extra_names=child_env)}
+    resolved_codex, _ = resolve_codex_home({**inh, 'codex_home': codex_home or inh.get('codex_home')},
+                                           {'CODEX_HOME': environ.get('CODEX_HOME')})
+    return {'env': capture_scope_env(resolved_codex, environ, extra_names=child_env)}

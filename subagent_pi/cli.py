@@ -81,14 +81,15 @@ def split_codex_cwd(tail):
         i+=1
     return cwd,list(tail)
 
-def source_snapshot(home, host=None):
+def source_snapshot(home, host=None, explicit_host=None, codex_home=None, agy_home=None):
     """Trusted client-side env snapshot for scope binding; never model-visible."""
     from .inheritance import scope_source_snapshot
     from .parent import capture
     environ = dict(os.environ)
     parent = capture(environ, environ.get('CODEX_THREAD_ID'))
     effective_host = 'codex' if parent else (host if host in ('codex', 'agy') else None)
-    source = scope_source_snapshot(home, environ, host=effective_host)
+    source = scope_source_snapshot(home, environ, host=effective_host, explicit_host=explicit_host,
+                                   codex_home=codex_home, agy_home=agy_home)
     if effective_host: source['host'] = effective_host
     source['parent'] = parent
     return source
@@ -131,7 +132,8 @@ async def execute(args):
             if args.host_source: payload['host_source']=args.host_source
             if args.codex_home: payload['codex_home']=args.codex_home
             if args.agy_home: payload['agy_home']=args.agy_home
-            return await request(home,'scope_open',payload,source=source_snapshot(home,host=args.host_source))
+            return await request(home,'scope_open',payload,source=source_snapshot(
+                home,explicit_host=args.host_source,codex_home=args.codex_home,agy_home=args.agy_home))
         return await request(home,'scope_list',{})
     if cmd=='doctor': return await request(home,'doctor',{'inheritance':getattr(args,'inheritance',False)})
     if cmd=='guide': return guide(args)

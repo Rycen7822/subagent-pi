@@ -41,6 +41,9 @@ async def serve(home: Path):
                             raise AgentError('invalid_request','source must be an object with an env object')
                         if source.get('host') is not None and source.get('host') not in ('auto','codex','agy'):
                             raise AgentError('invalid_request','source.host must be auto, codex or agy')
+                        skey=source.get('spawn_scope_key')
+                        if skey is not None and (not isinstance(skey,str) or len(skey)>64 or not skey.isalnum()):
+                            raise AgentError('invalid_request','source.spawn_scope_key must be bounded alphanumeric text')
                         env=source['env']
                         if len(env)>64 or any(not isinstance(k,str) or len(k)>128 or not isinstance(v,str) or len(v)>16384 for k,v in env.items()):
                             raise AgentError('invalid_request','source env snapshot exceeds bounds')

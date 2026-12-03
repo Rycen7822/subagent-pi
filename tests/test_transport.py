@@ -1343,3 +1343,39 @@ class AgyHostTransportTests(McpHarness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after['outstanding']['total'],0)
         await self.tool('pi_wait_agent',{'scope':second['scope'],'run_ids':[second['run_id']],'timeout_seconds':8})
         await self.tool('pi_wait_agent',{'scope':third['scope'],'run_ids':[third['run_id']],'timeout_seconds':8})
+
+    async def test_agy_first_spawn_retry_is_idempotent_across_adapter_restart(self):
+        await self.initialize()
+        payload={'cwd':str(self.workspace),'name':'retry-agent','task':'delay=0.1|once','access':'read','request_id':'first-spawn-req-1'}
+        first=await self.tool('pi_spawn_agent',payload)
+        self.mcp.stdin.close()
+        await asyncio.wait_for(self.mcp.wait(),3)
+        await self.initialize()
+        retried=await self.tool('pi_spawn_agent',payload)
+        self.assertTrue(retried.get('replayed'))
+        self.assertEqual((retried['scope'],retried['agent_id'],retried['run_id']),
+                         (first['scope'],first['agent_id'],first['run_id']))
+        listed=await self.tool('pi_list_agents',{'scope':first['scope']})
+        self.assertEqual(listed['total'],1)
+        await self.tool('pi_wait_agent',{'scope':first['scope'],'run_ids':[first['run_id']],'timeout_seconds':8})
+
+    async def test_pinned_codex_scope_still_binds_parent_on_first_spawn(self):
+        sid=await self.open_scope()
+        self.mcp_env={'PI_AGENTS_SCOPE':sid}
+        env=os.environ.copy(); env['PI_AGENTS_HOME']=str(self.home); env['PI_AGENTS_SCOPE']=sid
+        env.pop('CODEX_THREAD_ID',None); env.pop('CODEX_SESSION_ID',None)
+        self.mcp=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'bin/subagent-pi'),'mcp','--host','codex',
+            stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,env=env,limit=8*1024*1024)
+        self.stderr_task=asyncio.create_task(self.mcp.stderr.read())
+        await self.rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'codex','version':'1'}})
+        tid='12345678-1234-5678-1234-567812345678'
+        reply=await self.rpc('tools/call',{'name':'pi_spawn_agent',
+            'arguments':{'cwd':str(self.workspace),'name':'pinned','task':'delay=0.1|pinned','access':'read','request_id':'pinned-1'},
+            '_meta':{'threadId':tid}})
+        spawned=self.unpack(reply)
+        self.assertEqual(spawned['scope'],sid)
+        inspected=await self.rpc('tools/call',{'name':'pi_inspect_agent',
+            'arguments':{'agent_id':spawned['agent_id'],'detail':'full'},'_meta':{'threadId':tid}})
+        self.assertEqual(self.unpack(inspected)['parent_notifications']['thread_id'],tid)
+        await self.rpc('tools/call',{'name':'pi_wait_agent',
+            'arguments':{'run_ids':[spawned['run_id']],'timeout_seconds':8},'_meta':{'threadId':tid}})

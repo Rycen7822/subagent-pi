@@ -1,8 +1,10 @@
 """Dependency-free MCP JSON-RPC stdio subset: initialize, tools, ping, cancellation."""
 from __future__ import annotations
 import asyncio
+import hashlib
 import json
 import os
+from pathlib import Path
 import sys
 from . import __version__
 from .client import call_timeout, request
@@ -19,11 +21,15 @@ def success_result(value):
             'structuredContent':value, 'isError':False}
 
 
-def scope_source(home, parent, host='auto'):
+def scope_source(home, parent, host='auto', explicit_host=None, codex_home=None, agy_home=None, spawn_scope_key=None):
     from .inheritance import scope_source_snapshot
     effective_host='codex' if parent else (host if host in ('codex','agy') else None)
-    source = scope_source_snapshot(home, {k:v for k,v in os.environ.items() if k != 'CODEX_THREAD_ID'}, host=effective_host)
+    source = scope_source_snapshot(
+        home, {k:v for k,v in os.environ.items() if k != 'CODEX_THREAD_ID'},
+        host=effective_host, explicit_host=explicit_host, codex_home=codex_home, agy_home=agy_home,
+    )
     if effective_host: source['host']=effective_host
+    if spawn_scope_key: source['spawn_scope_key']=spawn_scope_key
     return {**source, 'parent':parent}
 
 async def serve_mcp(home, host='auto'):
@@ -79,15 +85,21 @@ async def serve_mcp(home, host='auto'):
                     if existing: args['scope']=existing
                     if is_agy and 'label' not in args: args['label']='AGY Pi delegation'
                 elif spec['_op']!='scope_open' and not args.get('scope'):
-                    if pinned_scope: args['scope']=pinned_scope
-                    elif not shared_anonymous and caller in active_scopes:
+                    if not shared_anonymous and caller in active_scopes:
                         args['scope']=active_scopes[caller]
+                    elif shared_anonymous and pinned_scope and spec['_op']!='spawn':
+                        args['scope']=pinned_scope
                 if spec['_op']=='spawn' and not args.get('scope') and args.get('cwd'):
-                    # Single-step spawn: in shared anonymous AGY mode always open a fresh
-                    # scope (unless PI_AGENTS_SCOPE is pinned) so concurrent chats never collide.
+                    # Single-step spawn: in shared anonymous AGY mode derive a durable scope
+                    # from (cwd, request_id) so lost-reply retries hit request_begin idempotency
+                    # while distinct chats stay isolated; Codex keeps pinned/connection binding.
                     existing=cached_scope(args['cwd'])
+                    spawn_key=None
+                    if shared_anonymous and not existing:
+                        norm_cwd=str(Path(args['cwd']).expanduser().resolve())
+                        spawn_key=hashlib.sha256(dumps(['agy_first_spawn',norm_cwd,args['request_id']]).encode()).hexdigest()[:20]
                     lazy={'cwd':args['cwd'],**({'scope':existing} if existing else {}),**({'label':'AGY Pi delegation'} if is_agy else {})}
-                    source=scope_source(home,parent,host=host)
+                    source=scope_source(home,parent,host=host,spawn_scope_key=spawn_key)
                     opened=await request(home,'scope_open',lazy,timeout=call_timeout('scope_open',lazy,home),source=source)
                     if not shared_anonymous:
                         active_scopes[caller]=opened['scope']; bound_scopes[(caller,args['cwd'])]=opened['scope']
@@ -96,7 +108,8 @@ async def serve_mcp(home, host='auto'):
                 timeout=call_timeout(spec['_op'],args,home)
                 source={'env':{},'parent':parent} if parent else None
                 if spec['_op']=='scope_open':
-                    source=scope_source(home,parent,host=host)
+                    source=scope_source(home,parent,host=host,explicit_host=args.get('host_source'),
+                                        codex_home=args.get('codex_home'),agy_home=args.get('agy_home'))
                 async def write_result(value):
                     await output({'jsonrpc':'2.0','id':rid,'result':success_result(value)})
                 if spec['_op'] in DELIVERY_OPS:

@@ -152,6 +152,26 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(len(names),10)
                 self.assertIn('pi_wait_agent_background',names)
                 self.assertIn('pi_wait_agent',names)
+
+    def test_sequential_codex_then_agy_install_and_preflight_atomicity(self):
+        with tempfile.TemporaryDirectory(prefix='subagent-pi-seq-') as tmp:
+            base=Path(tmp); dest=base/'marketplace'; agy_dest=base/'gemini-plugins'/'subagent-pi'; bins=base/'bin'; home=base/'state'
+            r1=subprocess.run([sys.executable,str(ROOT/'scripts/install.py'),'--target','codex','--dest',str(dest),'--bin-dir',str(bins),'--state-home',str(home)],
+                              capture_output=True,text=True,timeout=20)
+            self.assertEqual(r1.returncode,0,r1.stderr)
+            r2=subprocess.run([sys.executable,str(ROOT/'scripts/install.py'),'--target','agy','--agy-dest',str(agy_dest),'--bin-dir',str(bins),'--state-home',str(home)],
+                              capture_output=True,text=True,timeout=20)
+            self.assertEqual(r2.returncode,0,r2.stderr)
+            self.assertTrue((agy_dest/'mcp_config.json').is_file())
+            if sys.platform != 'win32':
+                self.assertEqual((bins/'subagent-pi').resolve(),(dest/'plugins/subagent-pi/bin/subagent-pi').resolve())
+            bad_bins=base/'bad-bin'; bad_bins.mkdir()
+            (bad_bins/('subagent-pi.cmd' if sys.platform=='win32' else 'subagent-pi')).write_text('unrelated\n')
+            agy_fail=base/'gemini-plugins'/'should-not-exist'
+            r3=subprocess.run([sys.executable,str(ROOT/'scripts/install.py'),'--target','agy','--agy-dest',str(agy_fail),'--bin-dir',str(bad_bins),'--state-home',str(home)],
+                              capture_output=True,text=True,timeout=20)
+            self.assertNotEqual(r3.returncode,0)
+            self.assertFalse(agy_fail.exists(),'failed CLI preflight must not leave a partial AGY install')
     def test_pid_reuse_is_not_live_owner(self):
         with patch('subagent_pi.common.process_identity',return_value='boot:new-tick'):
             self.assertFalse(live_identity(123,'boot:old-tick'))

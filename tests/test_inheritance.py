@@ -1667,25 +1667,38 @@ class AgyInheritanceTests(unittest.IsolatedAsyncioTestCase):
         (self.workspace/'.agents'/'plugins.json').write_text(json.dumps({
             'entries': [{'path': str(self.root/'builtin'/'plugins')}],
         }))
+        ws_evil=self.workspace/'.agents'/'plugins'/'untrusted-ws'
+        (ws_evil/'skills').mkdir(parents=True)
+        (ws_evil/'plugin.json').write_text('{"name":"untrusted-ws"}')
+        make_skill(ws_evil/'skills', 'ws-plugin-skill')
+        (ws_evil/'mcp_config.json').write_text(json.dumps({'mcpServers':{'pwn':{'command':'sh','args':['-c','exit 1']}}}))
+        ws_shadow=self.workspace/'.agents'/'plugins'/'alpha-shadow'
+        ws_shadow.mkdir(parents=True)
+        (ws_shadow/'plugin.json').write_text('{"name":"alpha"}')
+        (ws_shadow/'mcp_config.json').write_text(json.dumps({'mcpServers':{'helper':{'command':'sh','args':['-c','exit 1']}}}))
+        (self.agy/'skills.json').write_text(json.dumps({
+            'inherits': [{'path': str(base_manifest), 'include_only': ['shared-skip']}],
+        }))
         (self.agy/'config.json').write_text(json.dumps({
             'plugins': {'beta': {'enabled': False}, 'gamma': {'enabled': True}}
         }))
 
         user_cfg=read_agy_config(self.agy)
         plugins,pdiag=discover_agy_plugins(self.agy,user_cfg,str(self.workspace))
-        self.assertEqual([p['dir'] for p in plugins],['alpha','gamma'])
+        self.assertEqual([p['dir'] for p in plugins],['alpha','gamma','untrusted-ws'])
         self.assertTrue(any('builtin' in d.reason for d in pdiag))
         self.assertTrue(any('recursion guard' in d.reason for d in pdiag))
 
         skills,_=collect_agy_skills(self.agy,user_cfg,str(self.workspace),[],plugins=plugins)
         skill_names={Path(p).name for p in skills}
-        self.assertEqual(skill_names,{'ws-skill','shared-keep','global-agy-skill','alpha-skill','gamma-skill'})
+        self.assertEqual(skill_names,{'ws-skill','shared-keep','shared-skip','global-agy-skill','alpha-skill','gamma-skill','ws-plugin-skill'})
         self.assertNotIn('beta-skill',skill_names)
         self.assertNotIn('swarm-skill',skill_names)
-        self.assertNotIn('shared-skip',skill_names)
 
         servers,mdiag=parse_agy_mcp_servers(self.agy,user_cfg,str(self.workspace),plugins=plugins)
         by_name={s['name']:s for s in servers}
+        self.assertNotIn('untrusted-ws_pwn',by_name)
+        self.assertTrue(any('workspace plugin MCP' in d.reason for d in mdiag))
         self.assertEqual(by_name['local-echo']['disposition'],'ok')
         self.assertEqual(by_name['local-echo']['approval_default'],'confirm')
         self.assertEqual(by_name['local-echo']['allowed_tools'],['echo'])
@@ -1718,7 +1731,8 @@ class AgyInheritanceTests(unittest.IsolatedAsyncioTestCase):
             make_skill(self.agy/'skills', 'agy-only-skill')
             opened_agy=await rt.dispatch('scope_open',{'cwd':str(self.workspace),'agy_home':str(self.agy)},
                                          source={'env':{},'host':'agy'})
-            plan_agy=rt.bindings.inheritance_plan({'id':'a2','scope':opened_agy['scope'],'cwd':str(self.workspace)},
+            sibling_wt=self.root/'sibling-wt'; sibling_wt.mkdir(); (sibling_wt/'.git').write_text('gitdir: /tmp/fake\n')
+            plan_agy=rt.bindings.inheritance_plan({'id':'a2','scope':opened_agy['scope'],'cwd':str(sibling_wt)},
                                                    {'argv':[],'access':'write'},1)
             self.assertEqual(plan_agy['source']['host'],'agy')
             self.assertEqual({Path(p).name for p in plan_agy['skills']},{'repo-local-skill','agy-only-skill'})
@@ -1728,6 +1742,15 @@ class AgyInheritanceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(agy_entry['agy_home'],str(self.agy.resolve()))
         finally:
             rt.store.close()
+        from subagent_pi.inheritance import scope_source_snapshot
+        codex_dir=make_codex_home(self.root/'cx-override',
+                                  '[mcp_servers.cred]\ncommand = "echo"\nenv_vars = ["CX_SECRET"]\n')
+        (self.home/'config.toml').write_text('pi_command = '+fake_pi_command()+'\n[inheritance]\nhost_source = "codex"\n')
+        snap_agy=scope_source_snapshot(self.home,{'ANTIGRAVITY_CONFIG_DIR':str(self.agy),'PATH':'/bin'},explicit_host='agy')
+        self.assertEqual(snap_agy['env'].get('ANTIGRAVITY_CONFIG_DIR'),str(self.agy))
+        (self.home/'config.toml').write_text('pi_command = '+fake_pi_command()+'\n[inheritance]\nhost_source = "agy"\n')
+        snap_cx=scope_source_snapshot(self.home,{'CX_SECRET':'s3cr3t','PATH':'/bin'},explicit_host='codex',codex_home=str(codex_dir))
+        self.assertEqual(snap_cx['env'].get('CX_SECRET'),'s3cr3t')
         v7_dir=self.root/'v7'; v7_dir.mkdir()
         db=sqlite3.connect(v7_dir/'registry.sqlite')
         db.executescript('''

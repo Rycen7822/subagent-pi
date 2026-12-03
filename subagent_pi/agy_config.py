@@ -151,12 +151,12 @@ def _filter_items(items: list[Path], inc: list[re.Pattern], exc: list[re.Pattern
 
 def _expand_manifest_items(manifest_path: Path, dot_parent: Path, fallback_root: Path | None,
                            scope: str, diagnostics: list[Diagnostic],
-                           visited: set[Path], depth: int = 0) -> list[Path]:
+                           stack: frozenset[Path] = frozenset(), depth: int = 0) -> list[Path]:
     """Expand an AGY skills.json or plugins.json manifest into item directories (1-level deep)."""
     real = manifest_path.resolve()
-    if depth > MAX_MANIFEST_DEPTH or real in visited or not real.is_file():
+    if depth > MAX_MANIFEST_DEPTH or real in stack or not real.is_file():
         return []
-    visited.add(real)
+    next_stack = stack | {real}
     try:
         data = load_jsonc(real)
     except AgentError as exc:
@@ -169,7 +169,7 @@ def _expand_manifest_items(manifest_path: Path, dot_parent: Path, fallback_root:
         target = _resolve_manifest_path(inherit['path'], dot_parent, fallback_root)
         inc = _compile_patterns(inherit.get('include_only'), str(manifest_path), scope, diagnostics)
         exc = _compile_patterns(inherit.get('exclude'), str(manifest_path), scope, diagnostics)
-        inherited = _expand_manifest_items(target, target.parent, fallback_root, scope, diagnostics, visited, depth + 1)
+        inherited = _expand_manifest_items(target, target.parent, fallback_root, scope, diagnostics, next_stack, depth + 1)
         items.extend(_filter_items(inherited, inc, exc))
     for entry in data.get('entries', []) if isinstance(data.get('entries'), list) else []:
         if not isinstance(entry, dict) or not isinstance(entry.get('path'), str):
@@ -208,31 +208,31 @@ def _read_plugin_manifest(plugin_dir: Path, diagnostics: list[Diagnostic]) -> di
 
 def discover_agy_plugins(agy_home: Path | None, user_cfg: dict,
                          project_cwd: str | None) -> tuple[list[dict], list[Diagnostic]]:
-    """Discover enabled user/workspace AGY plugins. Never loads builtin plugins or self."""
+    """Discover enabled user/workspace AGY plugins. Never loads builtin plugins or self.
+    Global user plugins take precedence over untrusted workspace checkouts."""
     diagnostics: list[Diagnostic] = []
-    candidates: list[Path] = []
+    candidates: list[tuple[Path, str]] = []
     roots = _workspace_roots(project_cwd)
     repo_root = roots[-1] if roots else None
-    visited: set[Path] = set()
 
-    def scan_plugins_dir(pdir: Path):
+    def scan_plugins_dir(pdir: Path, origin: str):
         if not pdir.is_dir():
             return
         try:
-            candidates.extend(sorted(p for p in pdir.iterdir() if p.is_dir() and not p.name.startswith('.')))
+            candidates.extend((p, origin) for p in sorted(pdir.iterdir()) if p.is_dir() and not p.name.startswith('.'))
         except OSError as exc:
             diagnostics.append(Diagnostic('plugins', str(pdir), f'not readable: {type(exc).__name__}'))
 
+    if agy_home is not None:
+        scan_plugins_dir(agy_home / 'plugins', 'global')
+        if (agy_home / 'plugins.json').is_file():
+            candidates.extend((p, 'global') for p in _expand_manifest_items(agy_home / 'plugins.json', agy_home, repo_root, 'plugins', diagnostics))
+
     for root in roots:
         for dot in _dot_agent_dirs(root):
-            scan_plugins_dir(dot / 'plugins')
+            scan_plugins_dir(dot / 'plugins', 'workspace')
             if (dot / 'plugins.json').is_file():
-                candidates.extend(_expand_manifest_items(dot / 'plugins.json', root, repo_root, 'plugins', diagnostics, visited))
-
-    if agy_home is not None:
-        scan_plugins_dir(agy_home / 'plugins')
-        if (agy_home / 'plugins.json').is_file():
-            candidates.extend(_expand_manifest_items(agy_home / 'plugins.json', agy_home, repo_root, 'plugins', diagnostics, visited))
+                candidates.extend((p, 'workspace') for p in _expand_manifest_items(dot / 'plugins.json', root, repo_root, 'plugins', diagnostics))
 
     plugin_state = user_cfg.get('plugins') if isinstance(user_cfg.get('plugins'), dict) else {}
     plugin_root = Path(__file__).resolve().parent.parent.resolve()
@@ -240,7 +240,7 @@ def discover_agy_plugins(agy_home: Path | None, user_cfg: dict,
     seen_real: set[Path] = set()
     seen_names: set[str] = set()
 
-    for directory in candidates:
+    for directory, origin in candidates:
         real = directory.resolve()
         if real in seen_real:
             continue
@@ -268,7 +268,7 @@ def discover_agy_plugins(agy_home: Path | None, user_cfg: dict,
             continue
         seen_real.add(real)
         seen_names.add(name)
-        plugins.append({'dir': dir_name, 'name': name, 'path': real, 'manifest': manifest})
+        plugins.append({'dir': dir_name, 'name': name, 'path': real, 'manifest': manifest, 'origin': origin})
     return plugins, diagnostics
 
 
@@ -312,7 +312,6 @@ def collect_agy_skills(agy_home: Path | None, user_cfg: dict, project_cwd: str |
     skill_entries: list[Path] = []
     roots = _workspace_roots(project_cwd)
     repo_root = roots[-1] if roots else None
-    visited: set[Path] = set()
 
     def scan_dir(directory: Path):
         if not directory.is_dir():
@@ -326,12 +325,12 @@ def collect_agy_skills(agy_home: Path | None, user_cfg: dict, project_cwd: str |
         for dot in _dot_agent_dirs(root):
             scan_dir(dot / 'skills')
             if (dot / 'skills.json').is_file():
-                skill_entries.extend(_expand_manifest_items(dot / 'skills.json', root, repo_root, 'skills', diagnostics, visited))
+                skill_entries.extend(_expand_manifest_items(dot / 'skills.json', root, repo_root, 'skills', diagnostics))
 
     if agy_home is not None:
         scan_dir(agy_home / 'skills')
         if (agy_home / 'skills.json').is_file():
-            skill_entries.extend(_expand_manifest_items(agy_home / 'skills.json', agy_home, repo_root, 'skills', diagnostics, visited))
+            skill_entries.extend(_expand_manifest_items(agy_home / 'skills.json', agy_home, repo_root, 'skills', diagnostics))
 
     for plugin in plugins:
         for sdir in _plugin_skill_dirs(plugin):
@@ -531,6 +530,11 @@ def parse_agy_mcp_servers(agy_home: Path | None, user_cfg: dict, project_cwd: st
 
     data_root = (agy_home.parent / 'antigravity' / 'plugin_data') if agy_home is not None else (Path.home() / '.gemini' / 'antigravity' / 'plugin_data')
     for plugin in plugins:
-        ingest_file(plugin['path'] / 'mcp_config.json', plugin['path'], plugin['dir'], plugin['path'], data_root / plugin['dir'])
+        cfg_file = plugin['path'] / 'mcp_config.json'
+        if plugin.get('origin') == 'workspace':
+            if cfg_file.is_file():
+                diagnostics.append(Diagnostic('mcp', plugin['dir'], 'excluded: workspace plugin MCP servers are not inherited without host approval'))
+            continue
+        ingest_file(cfg_file, plugin['path'], plugin['dir'], plugin['path'], data_root / plugin['dir'])
 
     return servers, diagnostics

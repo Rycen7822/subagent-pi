@@ -189,12 +189,12 @@ class ScopeBindings:
             if agy_home is None:
                 extra_diag.append(Diagnostic('source', 'agy_home', 'no agy config directory found'))
             user_cfg = read_agy_config(agy_home)
-            plugins, plugin_diag = discover_agy_plugins(agy_home, user_cfg, a['cwd'])
+            plugins, plugin_diag = discover_agy_plugins(agy_home, user_cfg, scope['cwd'])
             extra_diag.extend(plugin_diag)
             if inh.get('skills', True):
-                skill_paths, skill_diag = collect_agy_skills(agy_home, user_cfg, a['cwd'], existing_skills, plugins=plugins)
+                skill_paths, skill_diag = collect_agy_skills(agy_home, user_cfg, scope['cwd'], existing_skills, plugins=plugins)
             if inh.get('mcp', True):
-                servers, mcp_diag = parse_agy_mcp_servers(agy_home, user_cfg, a['cwd'], inh.get('mcp_protocol_mode', 'auto'), plugins=plugins)
+                servers, mcp_diag = parse_agy_mcp_servers(agy_home, user_cfg, scope['cwd'], inh.get('mcp_protocol_mode', 'auto'), plugins=plugins)
                 mcp_diag += read_access_diagnostics(servers, spec['access'])
             source = {'host': 'agy', 'agy_home': str(agy_home) if agy_home else None, 'mode': mode}
         else:
