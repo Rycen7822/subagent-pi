@@ -443,8 +443,37 @@ approval_mode = "banana"
         self.assertEqual(snap['ANTHROPIC_API_KEY'],'sk-test')  # authorized child-env name is captured for model auth
         self.assertNotIn('UNRELATED_SECRET',snap)
         servers,_=self.parse(STDIO_TOML+'[mcp_servers.w2]\nurl="https://e.example"\nbearer_token_env_var="BT"\n')
-        self.assertEqual(set(referenced_env_names(servers)),{'PATH','HOME','LANG','LC_ALL','TERM','TMPDIR','SHELL','USER','LOGNAME',
-            'PI_CODING_AGENT_DIR','CODEX_HOME','TOKEN_VAR','BT'})
+        from subagent_pi.common import BASE_ENV_KEYS
+        self.assertEqual(set(referenced_env_names(servers)),{*BASE_ENV_KEYS,'CODEX_HOME','TOKEN_VAR','BT'})
+
+    def test_proxy_env_persists_without_credentials_and_keeps_auth_proxy_in_memory(self):
+        from subagent_pi.binding import ScopeBindings
+        from subagent_pi.config import load_config
+        from subagent_pi.store import Store
+        with tempfile.TemporaryDirectory(prefix='proxy-env-') as tmp:
+            home = Path(tmp) / 'state'; home.mkdir()
+            ws = Path(tmp) / 'ws'; ws.mkdir()
+            store = Store(home); cfg = load_config(home)
+            store.execute('INSERT INTO scopes(id,cwd,label,created) VALUES(?,?,?,?)', ('s1', str(ws), 't', 1.0))
+            binding = ScopeBindings(store, cfg)
+            env = {
+                'PATH': '/bin',
+                'HTTPS_PROXY': 'http://127.0.0.1:7897',
+                'NO_PROXY': 'localhost,127.*',
+                'http_proxy': 'http://user:secret@proxy.internal:8080',
+                'UNRELATED': 'skip',
+            }
+            binding.bind_scope_source('s1', {'inheritance': False}, {'env': env})
+            live = binding.child_env('s1', {})
+            self.assertEqual(live['HTTPS_PROXY'], 'http://127.0.0.1:7897')
+            self.assertEqual(live['NO_PROXY'], 'localhost,127.*')
+            self.assertEqual(live['http_proxy'], 'http://user:secret@proxy.internal:8080')
+            self.assertNotIn('UNRELATED', live)
+            restarted = ScopeBindings(store, cfg).child_env('s1', {})
+            self.assertEqual(restarted['HTTPS_PROXY'], 'http://127.0.0.1:7897')
+            self.assertEqual(restarted['NO_PROXY'], 'localhost,127.*')
+            self.assertNotIn('http_proxy', restarted)
+            store.close()
 
 class RuntimeInheritance(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

@@ -90,9 +90,9 @@ class PackageTests(unittest.TestCase):
             legacy=json.loads((plugin/'.mcp.json').read_text())['mcpServers']['subagent-pi']
             self.assertEqual(legacy['command'],str(Path(sys.executable).resolve()))
             self.assertEqual(legacy['args'],[str(plugin/'bin/subagent-pi'),'mcp'])
-            from subagent_pi.common import MAX_WAIT_SECONDS
+            from subagent_pi.common import MAX_WAIT_SECONDS, PROXY_ENV_KEYS
             self.assertGreater(legacy['tool_timeout_sec'],call_timeout('wait',{'timeout_seconds':MAX_WAIT_SECONDS}))
-            self.assertEqual(legacy['env_vars'],['XDG_RUNTIME_DIR','CODEX_HOME'])
+            self.assertEqual(legacy['env_vars'],['XDG_RUNTIME_DIR','CODEX_HOME',*PROXY_ENV_KEYS])
             self.assertFalse((plugin/'plugin.json').exists())  # Native Codex manifest owns the timeout.
             self.assertTrue((plugin/'.codex-plugin/plugin.json').exists())
             self.assertEqual(server['env']['PI_AGENTS_HOME'],str(home))

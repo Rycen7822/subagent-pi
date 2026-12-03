@@ -3,7 +3,7 @@
     "subagent-pi": {
       "command": "subagent-pi",
       "args": ["mcp"],
-      "env_vars": ["XDG_RUNTIME_DIR", "CODEX_HOME"]
+      "env_vars": ["XDG_RUNTIME_DIR", "CODEX_HOME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"]
     }
   }
 }

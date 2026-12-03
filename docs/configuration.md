@@ -42,7 +42,7 @@ child_env = []       # 显式授权传递给子进程的环境变量名（仅写
 
 - 宿主类型（`codex` / `agy`）与源目录在打开 scope 时确定并持久化；显式配置的目录或环境变量指向不存在的路径会直接报错。
 - 即使默认的全局宿主目录不存在，工作区 `.agents/skills`（以及 AGY 下的 `.agents/skills.json` / `.agents/plugins.json`）仍会被收集。
-- 环境变量值只保存在 daemon 内存中（重启后需所属客户端重新打开 scope 绑定）；用 `subagent-pi doctor --inheritance` 查看诊断（只输出名称和来源，不打印值）。详细规则见 [inheritance.md](inheritance.md)。
+- 环境变量值只保存在 daemon 内存中（重启后需所属客户端重新打开 scope 绑定）；基础运行键与不含 `@` 凭据的标准代理变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` 及小写）会默认透传并随 scope 持久化，含 `@` 凭据的代理仅驻留内存不落盘。用 `subagent-pi doctor --inheritance` 查看诊断（只输出名称和来源，不打印值）。详细规则见 [inheritance.md](inheritance.md)。
 
 ## Profiles
 

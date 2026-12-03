@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .agy_config import (AGY_MCP_BASELINE, collect_agy_skills, discover_agy_plugins,
                          parse_agy_mcp_servers, read_agy_config, resolve_agy_home)
-from .common import AgentError, BASE_ENV_KEYS, dumps, text
+from .common import AgentError, BASE_ENV_KEYS, PROXY_ENV_KEYS, dumps, text
 from .inheritance import (collect_skills, read_codex_config, referenced_env_names,
                           resolve_codex_home, resolve_host_source)
 from .mcp_config import (CODEX_MCP_BASELINE, SERVER_POLICY_KEYS, SERVER_RESOLVED_KEYS, Diagnostic,
@@ -36,10 +36,18 @@ class ScopeBindings:
         env['PI_AGENTS_MANAGED_CHILD'] = '1'
         return env
 
+    @staticmethod
+    def _persistable_base(key: str, value) -> bool:
+        if key not in BASE_ENV_KEYS or not isinstance(value, str):
+            return False
+        if key in PROXY_ENV_KEYS and key not in ('NO_PROXY', 'no_proxy') and '@' in value:
+            return False
+        return True
+
     def persisted_base_env(self, sid):
-        """Base keys (PATH/HOME/...) survive a restart because they are not
-        secrets; they are stored per scope so a respawned worker can still find
-        its interpreter. Everything else bound to the scope stays in memory."""
+        """Base keys (PATH/HOME/unauthenticated proxies/...) survive a restart
+        because they are not secrets; they are stored per scope so a respawned
+        worker can still find its interpreter and proxy. Everything else stays in memory."""
         row = self.store.one('SELECT base_env FROM scopes WHERE id=?', (sid,))
         if not row or not row['base_env']:
             return {}
@@ -49,10 +57,10 @@ class ScopeBindings:
             return {}
         if not isinstance(value, dict):
             return {}
-        return {k: v for k, v in value.items() if k in BASE_ENV_KEYS and isinstance(v, str)}
+        return {k: v for k, v in value.items() if self._persistable_base(k, v)}
 
     def remember_base_env(self, sid, snapshot):
-        base = {k: v for k, v in snapshot.items() if k in BASE_ENV_KEYS and isinstance(v, str)}
+        base = {k: v for k, v in snapshot.items() if self._persistable_base(k, v)}
         self.store.execute('UPDATE scopes SET base_env=? WHERE id=?', (dumps(base) if base else None, sid))
 
     def _resolve_explicit_dir(self, p, key):

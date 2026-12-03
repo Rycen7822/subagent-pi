@@ -31,7 +31,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 `--register` 仅执行 `codex plugin marketplace add`。随后在 Codex 中打开 `/plugins`，从 **Subagent Pi Local** 安装 **Subagent Pi**（或运行 `codex plugin add subagent-pi@subagent-pi-local`），再开启新会话。
 
-Codex 安装使用原生 `.codex-plugin/plugin.json` / `.mcp.json`，固定 Python 解释器与状态目录、透传 `CODEX_HOME` 和 `XDG_RUNTIME_DIR`，并配置 `tool_timeout_sec = 3630` 以覆盖 1 小时等待。
+Codex 安装使用原生 `.codex-plugin/plugin.json` / `.mcp.json`，固定 Python 解释器与状态目录、透传 `CODEX_HOME`、`XDG_RUNTIME_DIR` 与标准代理环境变量，并配置 `tool_timeout_sec = 3630` 以覆盖 1 小时等待。
 
 ## Antigravity (AGY) 安装
 
