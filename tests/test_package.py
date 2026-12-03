@@ -383,3 +383,23 @@ class SdkTransport(unittest.TestCase):
                 override=fake_home/'custom-home'
                 with patch.dict(os.environ,{'PI_AGENTS_HOME':str(override)}):
                     self.assertEqual(state_home(),override.resolve())
+
+    def test_resolve_node_prefers_explicit_and_scope_path_over_daemon_path(self):
+        from subagent_pi.worker import resolve_node
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            node_name='node.exe' if sys.platform=='win32' else 'node'
+            pi_dir=root/'pi-bin'; pi_dir.mkdir()
+            pi_bin=pi_dir/'pi'; pi_bin.write_text('#!/bin/sh\n'); pi_bin.chmod(0o755)
+            scope_dir=root/'scope-node'; scope_dir.mkdir()
+            scope_node=scope_dir/node_name; scope_node.write_text('#!/bin/sh\n'); scope_node.chmod(0o755)
+            explicit_dir=root/'explicit-node'; explicit_dir.mkdir()
+            explicit_node=explicit_dir/node_name; explicit_node.write_text('#!/bin/sh\n'); explicit_node.chmod(0o755)
+            clean_env={k:v for k,v in os.environ.items() if k not in ('PI_AGENTS_NODE','XDG_DATA_HOME')}
+            clean_env['XDG_DATA_HOME']=str(root/'empty-xdg')
+            with patch.dict(os.environ,clean_env,clear=True):
+                self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_dir))).resolve(),scope_node.resolve())
+                self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_dir),configured_node=str(explicit_node))).resolve(),
+                                 explicit_node.resolve())
+                with patch.dict(os.environ,{'PI_AGENTS_NODE':str(explicit_node)}):
+                    self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_dir))).resolve(),explicit_node.resolve())

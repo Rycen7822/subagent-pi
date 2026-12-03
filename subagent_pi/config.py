@@ -38,7 +38,7 @@ def load_config(home: Path):
         if 'default_run_timeout_seconds' in raw:
             old = raw.pop('default_run_timeout_seconds')
             raw.setdefault('default_idle_timeout_seconds',old)
-        unknown = set(raw) - set(DEFAULT) - {'pi_command'}
+        unknown = set(raw) - set(DEFAULT) - {'pi_command', 'node_executable'}
         if unknown: raise AgentError('invalid_config', f'Unknown config keys: {sorted(unknown)}')
         for key,value in raw.items():
             if key == 'profiles':
@@ -84,6 +84,9 @@ def load_config(home: Path):
     command = result['pi_command']
     if not isinstance(command,list) or not command or any(not isinstance(x,str) or not x or '\x00' in x for x in command):
         raise AgentError('invalid_config','pi_command must be a nonempty argv list')
+    node_exe = result.get('node_executable')
+    if node_exe is not None and (not isinstance(node_exe, str) or not node_exe.strip() or '\x00' in node_exe):
+        raise AgentError('invalid_config', 'node_executable must be a nonempty path string')
     return result
 
 def surface_extension_path() -> Path:

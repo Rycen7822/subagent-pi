@@ -22,6 +22,7 @@ event_max_count_per_agent = 20000
 关键字段说明：
 
 - `pi_command`：argv 数组（不经过 shell），指向官方 Pi ≥1.7.0 可执行文件。安装器 `--pi` 只在 `config.toml` 不存在时写入，不覆盖已有配置。
+- `node_executable`（可选）：显式指定运行受管 Pi SDK 子进程的 Node.js ≥22.19 可执行文件路径（也可由环境变量 `PI_AGENTS_NODE` 提供；安装器默认把安装时的 `node` 写入 MCP `env`）。
 - `max_resident_agents`：同时驻留的子进程上限。满额时自动卸载最久未活动的已结算空闲 agent（保留会话）；无可卸载对象才返回 `capacity_exceeded`。
 - `resident_idle_timeout_seconds`：已结算空闲子进程的自动卸载时间（默认 5 分钟）。读取和遥测不续期，空闲消息会续期。
 - `daemon_idle_timeout_seconds`：所有子代理停止工作且无待处理等待/通知后，daemon 自动退出的等待时间（默认 5 分钟）；关闭最后一个驻留子代理后会立即自动退出，下次调用按需重新拉起。

@@ -46,9 +46,12 @@ def _install_codex(args, home: Path) -> Path:
     try:
         _stage_payload(stage)
         entry=str(plugin/'bin/subagent-pi')
-        server={'command':str(Path(sys.executable).resolve()),'args':[entry,'mcp'],'env':{'PI_AGENTS_HOME':str(home)},
+        env={'PI_AGENTS_HOME':str(home)}
+        node=shutil.which('node')
+        if node: env['PI_AGENTS_NODE']=str(Path(node).resolve())
+        if IS_WINDOWS: env['PYTHONUTF8']='1'
+        server={'command':str(Path(sys.executable).resolve()),'args':[entry,'mcp'],'env':env,
                 'env_vars':['XDG_RUNTIME_DIR','CODEX_HOME',*PROXY_ENV_KEYS],'tool_timeout_sec':MAX_WAIT_SECONDS + 30}
-        if IS_WINDOWS: server['env']['PYTHONUTF8']='1'
         portable={'$schema':'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json','mcpServers':{'subagent-pi':{'type':'stdio','command':server['command'] if IS_WINDOWS else './bin/subagent-pi','args':server['args'] if IS_WINDOWS else ['mcp'],'env':server['env']}}}
         atomic_json(stage/'payload/mcp.json',portable)
         atomic_json(stage/'payload/.mcp.json',{'mcpServers':{'subagent-pi':server}})
@@ -81,6 +84,8 @@ def _install_agy(args, home: Path) -> Path:
         payload=stage/'payload'
         entry=str(plugin/'bin/subagent-pi')
         env={'PI_AGENTS_HOME':str(home)}
+        node=shutil.which('node')
+        if node: env['PI_AGENTS_NODE']=str(Path(node).resolve())
         if IS_WINDOWS: env['PYTHONUTF8']='1'
         mcp_cfg={
             'mcpServers': {

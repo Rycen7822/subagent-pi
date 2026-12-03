@@ -286,14 +286,35 @@ def pi_install_roots(executable: Path):
         roots = [c for d in roots for c in (d, d/'node_modules/@earendil-works/pi-coding-agent')]
     return roots
 
-def managed_command(argv):
+def resolve_node(pi_executable: Path, path_env: str | None = None, configured_node: str | None = None) -> str | None:
+    """Resolve Node.js for the managed Pi SDK child: explicit config/env first,
+    then Pi's own sibling/managed Node, then scope PATH, finally daemon PATH."""
+    import shutil
+    for explicit in (configured_node, os.environ.get('PI_AGENTS_NODE')):
+        if explicit:
+            found = shutil.which(explicit)
+            if found: return found
+    node_name = 'node.exe' if IS_WINDOWS else 'node'
+    sibling = pi_executable.resolve().parent / node_name
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
+    if not IS_WINDOWS:
+        pi_node = Path(os.environ.get('XDG_DATA_HOME') or (Path.home() / '.local/share')) / 'pi-node/current/bin/node'
+        if pi_node.is_file() and os.access(pi_node, os.X_OK):
+            return str(pi_node)
+    if path_env:
+        found = shutil.which('node', path=path_env)
+        if found: return found
+    return shutil.which('node')
+
+def managed_command(argv, path_env: str | None = None, node_executable: str | None = None):
     """Locate the SDK beside the chosen Pi executable; never edit that install.
 
     Explicit non-Pi commands are protocol implementations (principally the offline
     fake in tests). Boot verifies the plugin protocol before accepting either.
     """
-    import shutil
-    for directory in pi_install_roots(Path(argv[0])):
+    pi_exe = Path(argv[0])
+    for directory in pi_install_roots(pi_exe):
         manifest = directory/'package.json'
         if not manifest.is_file(): continue
         try: package = json.loads(manifest.read_text(encoding="utf-8"))
@@ -305,7 +326,7 @@ def managed_command(argv):
             min_ver = '.'.join(map(str, MIN_PI_VERSION))
             raise AgentError('unsupported_pi_version', f'Pi >={min_ver} is required; found SDK version {version!r}')
         sdk = directory/'dist/index.js'
-        node = shutil.which('node')
+        node = resolve_node(pi_exe, path_env=path_env, configured_node=node_executable)
         if not sdk.is_file() or not node:
             raise AgentError('sdk_unavailable','Pi SDK and Node.js are required; reinstall the official Pi package')
         return [node,str(Path(__file__).resolve().parent.parent/'runtime/pi-sdk.mjs'),str(sdk),*argv[1:]]
@@ -326,8 +347,8 @@ def session_argv(home, a, spec):
     else: argv += ['--session',str(session)]
     return directory,session,argv
 
-def write_launch(directory, spec, argv, generation):
-    atomic_json(directory/'launch.json',{**spec,'argv':managed_command(argv),'generation':generation})
+def write_launch(directory, spec, argv, generation, path_env: str | None = None, node_executable: str | None = None):
+    atomic_json(directory/'launch.json',{**spec,'argv':managed_command(argv,path_env=path_env,node_executable=node_executable),'generation':generation})
 
 def bootstrap_body(payload):
     if payload is None: return None

@@ -900,6 +900,47 @@ class LivePiLifecycleTests(McpHarness, unittest.IsolatedAsyncioTestCase):
         close=await self.tool('pi_close_agent',{'scope':scope,'agent_id':a['agent_id'],'request_id':'close'})
         self.assertEqual(close['cleanup'],'verified')
 
+    async def test_sdk_child_routes_fetch_through_https_proxy(self):
+        seen=[]
+        async def handle_proxy(reader, writer):
+            try:
+                line=await asyncio.wait_for(reader.readline(),5)
+                seen.append(line.decode('utf-8','replace').strip())
+                writer.write(b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n')
+                await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+        proxy=await asyncio.start_server(handle_proxy,'127.0.0.1',0)
+        port=proxy.sockets[0].getsockname()[1]
+        probe_ext=self.root/'proxy-probe.ts'
+        probe_ext.write_text(
+            'export default function (pi) {\n'
+            '  const sdkFetch = globalThis.fetch;\n'
+            '  pi.on("session_start", async () => {\n'
+            '    try { await sdkFetch("https://proxy-probe.invalid/check"); } catch {}\n'
+            '    process.stderr.write("PROXY_PROBE_DONE\\n");\n'
+            '  });\n'
+            '}\n', encoding='utf-8')
+        try:
+            async with proxy:
+                proxy_url=f'http://127.0.0.1:{port}'
+                self.mcp_env={'HTTPS_PROXY':proxy_url,'https_proxy':proxy_url,'NO_PROXY':'','no_proxy':''}
+                self.write_config()
+                cfg=self.home/'config.toml'
+                cfg.write_text(cfg.read_text().replace(
+                    json.dumps([str(ROOT/'tests/pi_mock_provider.ts')]),
+                    json.dumps([str(probe_ext), str(ROOT/'tests/pi_mock_provider.ts')])))
+                await self.initialize()
+                scope=(await self.tool('pi_context',{'cwd':str(self.workspace)}))['scope']
+                a=await self.tool('pi_spawn_agent',{'scope':scope,'cwd':str(self.workspace),'access':'read',
+                    'task':'proxy probe','request_id':'proxy-probe-1'})
+                await self.wait_marker(self.home/'agents'/a['agent_id']/'stderr.log','PROXY_PROBE_DONE')
+                await self.tool('pi_wait_agent',{'scope':scope,'run_ids':[a['run_id']],'timeout_seconds':8})
+                self.assertTrue(any(line.startswith('CONNECT proxy-probe.invalid:443') for line in seen), seen)
+        finally:
+            proxy.close()
+
     async def test_sdk_thinking_and_silent_tool_outlive_idle_limit(self):
         self.write_config(PI_MOCK_PROGRESS='"thinking"',PI_MOCK_STREAM_MS='"2200"',PI_MOCK_TOOL_MS='"2200"')
         await self.initialize()

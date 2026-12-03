@@ -168,15 +168,16 @@ class Runtime:
         generation=a['generation']+1
         first_launch=not a['generation']
         plan=self.bindings.inheritance_plan(a,spec,generation)
-        worker.write_launch(directory,spec,[*argv,*plan['argv']],generation)
-        if plan['diagnostics']:
-            self.store.event(aid,None,generation,'inheritance_diagnostics',
-                bounded({'source':plan.get('source'),'servers':plan['servers'],'diagnostics':plan['diagnostics']},4096))
-        body=worker.bootstrap_body(plan['payload'])
         guard_env=self.bindings.child_env(a['scope'],spec)
         guard_env['PI_AGENTS_SCOPE_CWD']=self.store.scope(a['scope'])['cwd']
         if spec.get('surface'):
             guard_env['PI_AGENTS_CHILD_BUILTINS']=','.join(spec.get('builtins',[]))
+        worker.write_launch(directory,spec,[*argv,*plan['argv']],generation,
+                            path_env=guard_env.get('PATH'),node_executable=self.config.get('node_executable'))
+        if plan['diagnostics']:
+            self.store.event(aid,None,generation,'inheritance_diagnostics',
+                bounded({'source':plan.get('source'),'servers':plan['servers'],'diagnostics':plan['diagnostics']},4096))
+        body=worker.bootstrap_body(plan['payload'])
         proc=w=write_fd=receipt_fd=None
         try:
             proc,write_fd,receipt_fd=await worker.start_guard(directory,spec,guard_env,body,

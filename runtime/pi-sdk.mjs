@@ -5,8 +5,8 @@
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { bootstrap } from './bootstrap.mjs';
 import { TaskQueue } from './task-queue.mjs';
 import { createProtocolOutput } from './protocol-output.mjs';
@@ -102,6 +102,12 @@ const settingsManager = sdk.SettingsManager.fromStorage({ withLock(scope, edit) 
   const updated = edit(settings[scope]);
   if (updated !== undefined) settings[scope] = updated;
 } });
+const dispatcherPath = join(dirname(sdkPath), 'core', 'http-dispatcher.js');
+if (existsSync(dispatcherPath)) {
+  const httpDispatcher = await import(pathToFileURL(dispatcherPath).href);
+  httpDispatcher.applyHttpProxySettings?.(settingsManager.getGlobalSettings?.().httpProxy);
+  httpDispatcher.configureHttpDispatcher?.(settingsManager.getHttpIdleTimeoutMs?.());
+}
 const services = await sdk.createAgentSessionServices({
   cwd, agentDir, settingsManager, extensionFlagValues: args.unknownFlags,
   resourceLoaderOptions: {
