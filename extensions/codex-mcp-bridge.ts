@@ -12,7 +12,7 @@ import { HttpConnection } from "./mcp/http";
 interface Bootstrap {
   v: number;
   agent: { id: string; access: string; generation: number };
-  source: { codex_home: string; mode: string };
+  source: { host?: "codex" | "agy"; codex_home?: string | null; agy_home?: string | null; mode: string };
   mcp: { servers: ServerCfg[] };
 }
 
@@ -260,12 +260,16 @@ export default async function (pi: ExtensionAPI) {
     return run;
   };
 
+  const sourceHost = boot.payload?.source?.host === "agy" ? "agy" : "codex";
+  const bridgeToolName = sourceHost === "agy" ? "agy_mcp" : "codex_mcp";
+  const bridgeHostLabel = sourceHost === "agy" ? "Antigravity" : "Codex";
+
   pi.registerTool({
-    name: "codex_mcp",
+    name: bridgeToolName,
     executionMode: "sequential",
-    label: "Codex MCP bridge",
+    label: `${bridgeHostLabel} MCP bridge`,
     description:
-      "Discover and call tools on Codex MCP servers inherited into this managed child. " +
+      `Discover and call tools on ${bridgeHostLabel} MCP servers inherited into this managed child. ` +
       "Discovery: action=list (no server) shows configured servers and policy without " +
       "connecting; action=list with server=<name> connects that one server and lists its " +
       "visible tool names and short descriptions. action=describe with server+tool returns " +

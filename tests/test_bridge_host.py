@@ -75,10 +75,11 @@ class HostHarness:
         self.procs.append(proc)
         return {'proc': proc, 'log': Path(env['FAKE_MCP_HTTP_CALL_LOG']),
                 'events': Path(env['FAKE_MCP_HTTP_EVENTS']), 'url': f'http://127.0.0.1:{port}/mcp'}
-    def run_host(self, servers, actions, timeout=60, access='read', strict_rejections=True, agent_id='pi_hosttest'):
+    def run_host(self, servers, actions, timeout=60, access='read', strict_rejections=True, agent_id='pi_hosttest', source_host=None):
+        source = {'host': source_host, 'agy_home': '/unused', 'mode': 'scope_env'} if source_host == 'agy' else {'codex_home': '/unused', 'mode': 'scope_env'}
         payload = {'v': 1,
                    'agent': {'id': agent_id, 'access': access, 'generation': 3},
-                   'source': {'codex_home': '/unused', 'mode': 'scope_env'},
+                   'source': source,
                    'mcp': {'servers': servers}}
         payload_file = self.tmp / 'payload.json'; payload_file.write_text(json.dumps(payload))
         actions_file = self.tmp / 'actions.json'; actions_file.write_text(json.dumps(actions))
@@ -194,6 +195,15 @@ class BridgeHostTests(BridgeHostCase):
         self.assertIn('abcabc', called['text'])
         self.assertIn('structuredContent', called['text'])
         self.assertIn('echo:{"count": 2, "text": "abc"}', self.h.calls(srv['log']))
+
+    def test_agy_source_registers_agy_mcp_bridge_tool(self):
+        srv = self.h.start_stdio()
+        out = self.h.run_host([stdio_cfg(server_env=srv['env'])], [
+            {'name': 'list', 'action': 'list'},
+        ], source_host='agy')
+        self.assertEqual(out['receipt']['state'], 'ready')
+        self.assertTrue(out['registered'] and out['registered']['name'] == 'agy_mcp')
+        self.assertIn('Antigravity', out['registered']['description'])
     def test_http_json_and_sse(self):
         srv = self.h.start_http()
         cfg = self.http_cfg(srv, allowed_tools=['search'])

@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 from .common import AgentError, TERMINAL, atomic_write, dumps, now, private_dir
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 # Applied in order to reach SCHEMA_VERSION from an older ledger. A fresh database
 # is created at the current version, so these statements never run on it.
 MIGRATIONS = {
@@ -18,6 +18,9 @@ MIGRATIONS = {
     6: ('ALTER TABLE parent_notifications ADD COLUMN handled INTEGER NOT NULL DEFAULT 0',),
     7: ('DROP INDEX runs_scope_state', 'ALTER TABLE runs DROP COLUMN ack',
         'CREATE INDEX runs_scope_state ON runs(scope,state,created)'),
+    8: ('ALTER TABLE scopes ADD COLUMN source_host TEXT',
+        'ALTER TABLE scopes ADD COLUMN agy_home TEXT',
+        'ALTER TABLE scopes ADD COLUMN agy_source TEXT'),
 }
 
 class Store:
@@ -32,7 +35,7 @@ class Store:
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
         CREATE TABLE IF NOT EXISTS scopes(id TEXT PRIMARY KEY,cwd TEXT NOT NULL,label TEXT NOT NULL,created REAL NOT NULL,revision INTEGER NOT NULL DEFAULT 0,
-            codex_home TEXT,codex_source TEXT,inheritance INTEGER NOT NULL DEFAULT 1,base_env TEXT,parent TEXT);
+            codex_home TEXT,codex_source TEXT,inheritance INTEGER NOT NULL DEFAULT 1,base_env TEXT,parent TEXT,source_host TEXT,agy_home TEXT,agy_source TEXT);
         CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,scope TEXT NOT NULL REFERENCES scopes(id),name TEXT NOT NULL,cwd TEXT NOT NULL,state TEXT NOT NULL,generation INTEGER NOT NULL DEFAULT 0,session_file TEXT NOT NULL,launch TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,current_run TEXT,pid INTEGER,identity TEXT,cleanup TEXT NOT NULL DEFAULT 'verified',UNIQUE(scope,name));
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,agent_id TEXT NOT NULL REFERENCES agents(id),scope TEXT NOT NULL REFERENCES scopes(id),state TEXT NOT NULL,task TEXT NOT NULL,created REAL NOT NULL,started REAL,ended REAL,deadline REAL,idle_timeout_seconds INTEGER,result_path TEXT,result_sha TEXT,error TEXT,usage TEXT NOT NULL DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS requests(scope TEXT NOT NULL,key TEXT NOT NULL,digest TEXT NOT NULL,op TEXT NOT NULL,state TEXT NOT NULL,response TEXT,created REAL NOT NULL,PRIMARY KEY(scope,key));
@@ -70,6 +73,8 @@ class Store:
                             self.attention(run['id'],'terminal')
                             if run['ack']:
                                 self.execute("UPDATE parent_notifications SET handled=1,state=CASE WHEN state='pending' THEN 'observed' ELSE state END WHERE run_id=? AND kind='terminal'",(run['id'],))
+                    if version==8 and any(c['name']=='source_host' for c in self.all('PRAGMA table_info(scopes)')):
+                        continue
                     for statement in MIGRATIONS[version]:
                         self.db.execute(statement)
                 self.db.execute('COMMIT')

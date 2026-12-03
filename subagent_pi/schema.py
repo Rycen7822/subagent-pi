@@ -403,6 +403,26 @@ TOOLS = [
 ]
 
 
+# Antigravity-only background wait alias: same wait op and schema, configured with
+# tools.pi_wait_agent_background.background="always" in mcp_config.json so AGY
+# agents can choose foreground blocking wait (pi_wait_agent) or native background
+# wakeup (pi_wait_agent_background) without altering Codex's 9-tool catalog.
+AGY_EXTRA_TOOLS = [
+    {
+        **next(t for t in TOOLS if t["name"] == "pi_wait_agent"),
+        "name": "pi_wait_agent_background",
+        "description": (
+            "Background wait variant for Antigravity (runs as an AGY background task and wakes the parent when ready). "
+            "Use for long waits or parallel work; use pi_wait_agent for foreground blocking waits or immediate checks (timeout_seconds=0)."
+        ),
+    }
+]
+
+
+def tools_for_host(host: str = "codex"):
+    return [*TOOLS, *AGY_EXTRA_TOOLS] if host == "agy" else list(TOOLS)
+
+
 # Explicit recovery/legacy calls stay callable without discovery.
 MANAGEMENT = [
     tool(
@@ -418,11 +438,20 @@ MANAGEMENT = [
             "label": S,
             "inheritance": {
                 "type": "boolean",
-                "description": "Explicitly enable or disable Codex skill/MCP inheritance for this scope.",
+                "description": "Explicitly enable or disable host skill/MCP inheritance for this scope.",
+            },
+            "host_source": {
+                "type": "string",
+                "enum": ["auto", "codex", "agy"],
+                "description": "Explicit host inheritance source (auto, codex or agy).",
             },
             "codex_home": {
                 **S,
                 "description": "Explicit trusted Codex home directory; rebinds this scope as a management action.",
+            },
+            "agy_home": {
+                **S,
+                "description": "Explicit trusted Antigravity config directory; rebinds this scope as a management action.",
             },
         },
         ["cwd"],
@@ -463,8 +492,8 @@ MANAGEMENT = [
         ["agent_id", "request_id"],
     ),
 ]
-BY_NAME = {t["name"]: t for t in [*TOOLS, *MANAGEMENT]}
-BY_OP = {t["_op"]: t for t in BY_NAME.values()}
+BY_NAME = {t["name"]: t for t in [*TOOLS, *AGY_EXTRA_TOOLS, *MANAGEMENT]}
+BY_OP = {t["_op"]: t for t in [*TOOLS, *MANAGEMENT]}
 BY_OP["interrupt"] = {
     **BY_OP["soft_interrupt"],
     "_op": "interrupt",

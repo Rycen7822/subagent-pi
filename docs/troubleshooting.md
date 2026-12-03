@@ -48,7 +48,9 @@ Pi 的项目 trust、环境初始化或扩展装载行为可能影响 RPC 启动
 
 插件安装后开始新会话；确认没有同时通过全局 MCP 又注册同一个服务。使用 `/mcp` 检查连接，并实际尝试带 cwd 的 pi_spawn_agent。deferred/tool-search 能否发现属于 Codex 版本和 provider 行为，不是本插件保证。
 
-0.7.0 日常发现列表包含 9 个工具，包括 pi_send_message、pi_followup_task、pi_interrupt_agent；pi_context、pi_send_input、pi_close_agent、pi_respawn_agent 留在显式管理面。仅找不到这些管理工具不等于服务故障。如果 skill 仍要求先 pi_context、使用 pi_send_input，要求 pi_ack_result，或常规停止用 pi_close_agent，检查是否载入旧版本。
+0.8.0 在 Codex 日常发现列表包含 9 个工具（含 `pi_send_message`、`pi_followup_task`、`pi_interrupt_agent`），在 AGY 包含 10 个工具（额外提供后台等待工具 `pi_wait_agent_background`）；`pi_context`、`pi_send_input`、`pi_close_agent`、`pi_respawn_agent` 留在显式管理面（AGY 下通过 CLI 执行）。仅找不到这些管理工具不等于服务故障。如果 skill 仍要求先 pi_context、使用 pi_send_input，要求 pi_ack_result，或常规停止用 pi_close_agent，检查是否载入旧版本。
+
+在 AGY 中，如果长等待在 3 分钟（180s）被宿主中断，检查安装的 `mcp_config.json` 是否包含 `"timeoutSeconds": 3630` 并刷新 `subagent-pi_pi` MCP 服务；如果多会话调用报缺少 `scope`，确保在首次 `pi_spawn_agent(cwd=...)` 后把返回的 `scope` 显式传给后续工具调用。
 
 `subagent-pi --version`、`subagent-pi schemas` 只反映 PATH 对应 CLI。源码更新、git push 和重新复制 marketplace 文件不会刷新当前会话；需按 [升级步骤](getting-started.md#升级与移除) 同步安装代码、Codex 缓存、skill/docs，再开启新会话。不单独覆盖缓存中的 SKILL.md，以免新指引配旧 schema。
 

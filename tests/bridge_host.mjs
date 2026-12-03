@@ -112,7 +112,7 @@ for (const step of actions) {
 await Promise.allSettled(launched.splice(0)); // never leave a step unsettled
 
 writeFileSync(resultPath, JSON.stringify({
-  registered: registered ? { name: registered.name, parameters: registered.parameters, executionMode: registered.executionMode } : null,
+  registered: registered ? { name: registered.name, description: registered.description, parameters: registered.parameters, executionMode: registered.executionMode } : null,
   receipt,
   confirm_count: confirmCount,
   results,

@@ -12,10 +12,24 @@ from .mcp_config import Diagnostic, parse_mcp_servers
 MAX_MANAGED_SKILLS = 64
 MAX_ENV_VARS = 64
 MAX_ENV_VALUE = 16384
-# The snapshot additionally captures CODEX_HOME: it is a source pointer the daemon
-# resolves itself, so it is bound for the scope but never forwarded to a child.
+# The snapshot additionally captures the host-specific config directory pointer
+# (never forwarded to a child): CODEX_HOME for Codex, ANTIGRAVITY_CONFIG_DIR for AGY.
 SNAPSHOT_ENV_KEYS = BASE_ENV_KEYS + ('CODEX_HOME',)
+AGY_SNAPSHOT_ENV_KEYS = BASE_ENV_KEYS + ('ANTIGRAVITY_CONFIG_DIR',)
 MANAGEMENT_SKILL_NAMES = {'subagent-pi'}
+
+
+def resolve_host_source(inh: dict, explicit_host: str | None = None,
+                        source_host: str | None = None) -> str:
+    """Resolve effective host inheritance source: explicit param -> config -> trusted adapter -> codex."""
+    if explicit_host in ('codex', 'agy'):
+        return explicit_host
+    configured = (inh or {}).get('host_source', 'auto')
+    if configured in ('codex', 'agy'):
+        return configured
+    if source_host in ('codex', 'agy'):
+        return source_host
+    return 'codex'
 
 
 def resolve_codex_home(inh: dict, source_env: dict | None) -> tuple[Path | None, str]:
@@ -85,7 +99,7 @@ def _disabled_skill_paths(codex_home: Path, raw: dict) -> set[Path]:
     return disabled
 
 
-def collect_skills(codex_home: Path, raw: dict, project_cwd: str | None,
+def collect_skills(codex_home: Path | None, raw: dict, project_cwd: str | None,
                    existing_skill_paths: list[str]) -> tuple[list[str], list[Diagnostic]]:
     """Resolve managed-child skill sources (existing profile paths, project
     .agents/skills, <codex_home>/skills); dedup by real path, refuse ambiguous
@@ -95,7 +109,7 @@ def collect_skills(codex_home: Path, raw: dict, project_cwd: str | None,
     by_real: set[Path] = set()
     by_name: dict[str, str] = {}
     plugin_root = Path(__file__).resolve().parent.parent
-    disabled = _disabled_skill_paths(codex_home, raw)
+    disabled = _disabled_skill_paths(codex_home, raw) if codex_home is not None else set()
 
     for raw_path in existing_skill_paths:
         selected.append(raw_path)
@@ -110,11 +124,12 @@ def collect_skills(codex_home: Path, raw: dict, project_cwd: str | None,
         agents = Path(project_cwd) / '.agents' / 'skills'
         if agents.is_dir():
             sources.append(agents)
-    codex_skills = codex_home / 'skills'
-    if codex_skills.is_dir():
-        sources.append(codex_skills)
-    else:
-        diagnostics.append(Diagnostic('skills', codex_home / 'skills', 'codex global skills directory not present; treated as empty'))
+    if codex_home is not None:
+        codex_skills = codex_home / 'skills'
+        if codex_skills.is_dir():
+            sources.append(codex_skills)
+        else:
+            diagnostics.append(Diagnostic('skills', codex_home / 'skills', 'codex global skills directory not present; treated as empty'))
 
     count = 0
     for directory in sources:
@@ -160,10 +175,11 @@ def collect_skills(codex_home: Path, raw: dict, project_cwd: str | None,
 
 
 def capture_scope_env(codex_home: Path | None, environ: dict,
-                      extra_names: list[str] | tuple[str, ...] = ()) -> dict:
+                      extra_names: list[str] | tuple[str, ...] = (),
+                      base_keys: tuple[str, ...] = SNAPSHOT_ENV_KEYS) -> dict:
     """Client-side snapshot: base keys + vars the config references + authorized
     child-env names, bounded in count and size."""
-    names = set(SNAPSHOT_ENV_KEYS) | {n for n in extra_names if isinstance(n, str) and n.strip()}
+    names = set(base_keys) | {n for n in extra_names if isinstance(n, str) and n.strip()}
     if codex_home is not None:
         try:
             servers, _ = parse_mcp_servers(codex_home, read_codex_config(codex_home))
@@ -192,16 +208,27 @@ def referenced_env_names(servers: list[dict]) -> set[str]:
     return names
 
 
-def scope_source_snapshot(home: Path, environ: dict) -> dict:
-    """Trusted client-side snapshot for scope binding (CLI launcher and Codex-spawned
+def scope_source_snapshot(home: Path, environ: dict, host: str | None = None,
+                          explicit_host: str | None = None,
+                          codex_home: str | None = None,
+                          agy_home: str | None = None) -> dict:
+    """Trusted client-side snapshot for scope binding (CLI launcher and host-spawned
     MCP adapter). With the inheritance master switch off this binds ONLY the base
-    worker environment: no Codex directory is read, so an invalid or missing
-    CODEX_HOME cannot break a normal worker start."""
+    worker environment: no host directory is read, so an invalid or missing
+    CODEX_HOME/ANTIGRAVITY_CONFIG_DIR cannot break a normal worker start."""
     from .config import load_config  # local import: config owns the state home layout
+    from .agy_config import resolve_agy_home
     cfg = load_config(home)
     inh = cfg['inheritance']
     child_env = inh.get('child_env', [])
     if not inh.get('enabled', True):
         return {'env': capture_scope_env(None, environ, extra_names=child_env)}
-    codex_home, _ = resolve_codex_home(inh, {'CODEX_HOME': environ.get('CODEX_HOME')})
-    return {'env': capture_scope_env(codex_home, environ, extra_names=child_env)}
+    inferred_explicit = explicit_host if explicit_host in ('codex', 'agy') else ('agy' if agy_home else ('codex' if codex_home else None))
+    effective_host = resolve_host_source(inh, explicit_host=inferred_explicit, source_host=host)
+    if effective_host == 'agy':
+        resolve_agy_home({**inh, 'agy_home': agy_home or inh.get('agy_home')},
+                         {'ANTIGRAVITY_CONFIG_DIR': environ.get('ANTIGRAVITY_CONFIG_DIR')})
+        return {'env': capture_scope_env(None, environ, extra_names=child_env, base_keys=AGY_SNAPSHOT_ENV_KEYS)}
+    resolved_codex, _ = resolve_codex_home({**inh, 'codex_home': codex_home or inh.get('codex_home')},
+                                           {'CODEX_HOME': environ.get('CODEX_HOME')})
+    return {'env': capture_scope_env(resolved_codex, environ, extra_names=child_env)}

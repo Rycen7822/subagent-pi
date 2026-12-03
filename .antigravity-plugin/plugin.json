@@ -1,0 +1,20 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "subagent-pi",
+  "displayName": "Subagent Pi",
+  "version": "0.8.0",
+  "description": "Persistent local Pi coding subagents with bounded inspection, steering, interruption, recovery, and host skill/MCP inheritance.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Delegate a read-only codebase investigation to a Pi subagent and summarize its findings.",
+    "Run a bounded implementation task in a separate git worktree using a Pi subagent.",
+    "Check the status and recent results of active Pi subagents in this workspace."
+  ],
+  "author": {
+    "name": "Rycen7822"
+  },
+  "homepage": "https://github.com/Rycen7822/subagent-pi",
+  "repository": "https://github.com/Rycen7822/subagent-pi",
+  "license": "MIT",
+  "keywords": ["pi", "subagent", "mcp", "coding-agent"]
+}

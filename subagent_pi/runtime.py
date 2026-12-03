@@ -607,8 +607,14 @@ class Runtime:
             cwd=str(cwd_input.resolve())
             if not Path(cwd).is_dir(): raise AgentError('invalid_cwd','cwd must be an existing directory')
             sid=p.get('scope')
+            spawn_key=(source or {}).get('spawn_scope_key') if isinstance(source,dict) else None
             if sid:
                 s=self.store.scope(identifier(sid,'scope'))
+                if s['cwd']!=cwd: raise AgentError('scope_mismatch','Scope is bound to a different cwd')
+            elif spawn_key:
+                sid='scope_a'+spawn_key[:19]
+                self.store.execute('INSERT OR IGNORE INTO scopes(id,cwd,label,created) VALUES(?,?,?,?)',(sid,cwd,text(p.get('label','AGY Pi delegation'),'label',160),now()))
+                s=self.store.scope(sid)
                 if s['cwd']!=cwd: raise AgentError('scope_mismatch','Scope is bound to a different cwd')
             else:
                 sid=new_id('scope_')
