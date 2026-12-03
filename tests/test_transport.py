@@ -1210,14 +1210,15 @@ class LivePiLifecycleTests(McpHarness, unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('CANCELLED_NEXTTURN_SENTINEL',wire['texts']); self.assertIn('CLEAN_REPLACEMENT',wire['texts'])
 
     async def test_v2_native_preflight_finishes_before_legacy_continuation(self):
-        self.write_config(PI_MOCK_STREAM_MS='"200"',PI_MOCK_EXT_FOLLOWUP='"LEGACY"',PI_MOCK_WIRE='"1"',
-                          PI_MOCK_BLOCK_INPUT='"NATIVE"',PI_MOCK_BLOCK_MS='"800"')
+        self.write_config(PI_MOCK_STREAM_MS='"1500"',PI_MOCK_SLOW_FIRST='"1"',PI_MOCK_EXT_FOLLOWUP='"LEGACY"',
+                          PI_MOCK_WIRE='"1"',PI_MOCK_BLOCK_INPUT='"NATIVE"',PI_MOCK_BLOCK_MS='"2500"')
         scope,a,path=await self.start_case()
         await self.wait_marker(path,'PI_MOCK_REPLY 1')
         sent=await self.tool('pi_send_message',{'scope':scope,'agent_id':a['agent_id'],
             'message':'NATIVE','request_id':'native'})
+        self.assertEqual(sent['run_id'],a['run_id'])
         await self.wait_marker(path,'PI_MOCK_INPUT_BLOCKED_START')
-        done=await self.tool('pi_wait_agent',{'scope':scope,'run_ids':[a['run_id']],'timeout_seconds':8})
+        done=await self.tool('pi_wait_agent',{'scope':scope,'run_ids':[a['run_id']],'timeout_seconds':10})
         self.assertEqual(done['runs'][0]['state'],'completed',done)
         wires=[json.loads(line.split(' ',2)[2]) for line in path.read_text().splitlines() if line.startswith('PI_MOCK_WIRE ')]
         self.assertIn('NATIVE',wires[1]['texts']); self.assertNotIn('LEGACY',wires[1]['texts'])
