@@ -2,7 +2,7 @@
 
 ## 环境
 
-本版支持 Linux / WSL2 和 Windows 原生，依赖 Python 3.11+、Node.js 22.19+、已安装并配置好模型/认证的 Pi ≥0.99.1，以及支持本地插件或 MCP 的 Codex CLI。状态目录使用对应系统的本地文件系统：WSL 使用 Linux 文件系统，Windows 使用本地 NTFS。文件锁和 SQLite WAL 不适合网络文件系统。
+本版支持 Linux / WSL2 和 Windows 原生（不支持 macOS），依赖 Python 3.11+、Node.js 22.19+、已安装并配置好模型/认证的 Pi ≥0.99.1，以及宿主 Codex CLI 或 Antigravity (AGY)。状态目录使用对应系统的本地文件系统：WSL 使用 Linux 文件系统，Windows 使用本地 NTFS。文件锁和 SQLite WAL 不适合网络文件系统。
 
 先确认：
 
@@ -42,6 +42,30 @@ codex plugin marketplace add "$HOME/.local/share/subagent-pi-marketplace"
 ```
 
 安装脚本会创建 CLI 链接；复制源码或 git push 不会更新已有安装。模型和推理深度按 [configuration.md](configuration.md) 选择。
+
+## Antigravity (AGY) 安装
+
+支持两种方式，且默认与 Codex 和 CLI 共用同一状态目录（`~/.local/state/subagent-pi`），按 scope 各自隔离宿主源：
+
+```bash
+# 推荐：安装到 ~/.gemini/config/plugins/subagent-pi，固定 Python 解释器路径并安装 CLI
+python3 scripts/install.py --target agy --pi "$(command -v pi)"
+# 同时安装 Codex 和 AGY：
+python3 scripts/install.py --target both --pi "$(command -v pi)" --register
+```
+
+也可直接从源码目录使用 AGY 原生命令（内置 `mcp_config.json` 通过跨平台 `scripts/mcp-launcher.mjs` 自动定位 Python 3.11+，在 Linux/WSL2/Windows 上均开箱即用）：
+
+```bash
+agy plugin validate .
+agy plugin install .
+```
+
+AGY 下的行为要点：
+- **服务名与权限**：插件 MCP server 键为 `pi`，在 AGY 中自动命名空间为 `subagent-pi_pi`。AGY 默认对未配置 MCP 工具采用 Ask 审批模式，可按需在 AGY 权限策略添加 `mcp(subagent-pi_pi/*)`。
+- **Lazy loading 与双等待工具**：默认保持 AGY lazy loading 节省每轮 token，并在 `mcp_config.json` 设置 `timeoutSeconds: 3630`。AGY 侧暴露 10 个工具：除 9 个通用工具外，额外提供 `pi_wait_agent_background`（配置 `background: "always"` 走 AGY 原生后台任务并自动唤醒）；需要同步阻塞或 `timeout_seconds=0` 即刻检查时调用 `pi_wait_agent`。
+- **多会话 Scope 隔离**：AGY Language Server 会在多个并发会话间共享同一个 MCP 进程，因此 AGY 模式禁用隐式默认 `scope` 复用。首次 `pi_spawn_agent(cwd=...)` 会创建独立 scope 并返回 `scope` ID，后续调用需显式传入该 `scope`；管理工具（`close` / `scope open` / `respawn` 等）通过 `subagent-pi` CLI 执行。
+- **升级**：先停止 daemon 后执行 `python3 scripts/install.py --target agy --force`，然后在 AGY 设置的 **MCP Servers** 中刷新 `subagent-pi_pi`（或重新开启会话）。
 
 ## Windows 原生安装
 
@@ -134,8 +158,8 @@ codex plugin remove subagent-pi@subagent-pi-local
 codex plugin add subagent-pi@subagent-pi-local
 ```
 
-最后开启新会话。`subagent-pi --version` 和 `subagent-pi schemas` 只证明当前 CLI 的版本；0.7.0 应发现 9 个工具且不含 pi_ack_result；还应检查新会话发现 `pi_send_message`、`pi_followup_task`、`pi_interrupt_agent` 等日常工具，并使用对应的 skill。运行中的连接和已载入 skill 不会因源码、marketplace 文件或 git 提交变化而刷新。
+最后开启新会话。`subagent-pi --version` 和 `subagent-pi schemas` 只证明当前 CLI 的版本；0.8.0 在 Codex 应发现 9 个工具（不含 `pi_ack_result`），在 AGY 应发现 10 个工具（含 `pi_wait_agent_background`）；还应检查新会话发现 `pi_send_message`、`pi_followup_task`、`pi_interrupt_agent` 等日常工具，并使用对应的 skill。运行中的连接和已载入 skill 不会因源码、marketplace 文件或 git 提交变化而刷新。
 
-升级保留状态目录，旧安装备份在 `plugins/subagent-pi.previous`。支持的历史账本会自动按迁移注册表升级；比当前程序更新的数据库拒绝打开，不自动降级或删除。0.6.0 使用 IPC v4 / schema 7，移除手工 ACK，并把旧 ACK 和通知交付状态迁移为统一关注状态，保留结果及排队撤回意图。IPC 版本不匹配时需先正常结束旧任务，再更新客户端与 daemon；旧版本不能打开升级后的账本。
+升级保留状态目录，旧 Codex 安装备份在 `plugins/subagent-pi.previous`。支持的历史账本会自动按迁移注册表升级（0.8.0 升级至 schema 8，新增每 scope 宿主源字段）；比当前程序更新的数据库拒绝打开，不自动降级或删除。0.6.0+ 使用 IPC v4，移除手工 ACK，并把旧 ACK 和通知交付状态迁移为统一关注状态，保留结果及排队撤回意图。IPC 版本不匹配时需先正常结束旧任务，再更新客户端与 daemon；旧版本不能打开升级后的账本。
 
 移除时先停止 daemon，再卸载 Codex 插件并按需移除安装目录及 CLI 链接。状态目录独立保留，可能含未交付结果和重要 session。

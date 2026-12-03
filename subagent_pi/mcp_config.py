@@ -120,13 +120,16 @@ def _num_field(server: dict, key: str, default: float, diagnostics: list[Diagnos
 
 
 def _is_self_server(entry: dict, codex_home: Path) -> bool:
-    """Reject this plugin even through a renamed server, script wrapper or -m."""
-    plugin_bin = Path(__file__).resolve().parent.parent / 'bin' / 'subagent-pi'
-    plugin_bin = plugin_bin.resolve() if plugin_bin.exists() else None
+    """Reject this plugin even through a renamed server, script wrapper, Node launcher or -m."""
+    plugin_root = Path(__file__).resolve().parent.parent
+    self_bins = set()
+    for candidate in (plugin_root / 'bin' / 'subagent-pi', plugin_root / 'scripts' / 'mcp-launcher.mjs'):
+        if candidate.exists():
+            self_bins.add(candidate.resolve())
     args = entry.get('args') or []
     if any(a == '-m' and b in ('subagent_pi', 'subagent-pi') for a, b in zip(args, args[1:])):
         return True
-    if plugin_bin is None:
+    if not self_bins:
         return False
     command = entry.get('command', '')
     resolved_command = shutil.which(command) if not Path(command).is_absolute() else None
@@ -144,7 +147,7 @@ def _is_self_server(entry: dict, codex_home: Path) -> bool:
             resolved.append(path.resolve())
         except OSError:
             resolved.append(path)
-    return plugin_bin in resolved
+    return any(target in resolved for target in self_bins)
 
 
 def _enabled_tools(server: dict) -> list[str] | None:

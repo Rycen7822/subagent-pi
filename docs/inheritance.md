@@ -1,6 +1,6 @@
-# Codex inheritance for managed children
+# Host inheritance for managed children (Codex & Antigravity)
 
-The plugin opens a private Pi SDK session, loads Pi's ambient resources, and adds selected Codex skills and MCP servers. It does not modify the installed Pi or its configuration. Task ownership, ordered continuations and interruption are described in [lifecycle.md](lifecycle.md).
+The plugin opens a private Pi SDK session, loads Pi's ambient resources, and adds selected host skills and MCP servers (Codex or Antigravity, dispatched automatically per scope). It does not modify the installed Pi or host configurations. Task ownership, ordered continuations and interruption are described in [lifecycle.md](lifecycle.md).
 
 ## Configuration and source binding
 
@@ -10,9 +10,11 @@ The plugin opens a private Pi SDK session, loads Pi's ambient resources, and add
 enabled = true
 skills = true
 mcp = true
+host_source = "auto"        # auto (match calling host) | codex | agy
 mcp_protocol_mode = "auto"
 child_env = []              # explicitly authorized environment variable names
 # codex_home = "/abs/path"
+# agy_home = "/abs/path"
 
 [profiles.reader]
 ambient_extensions = true
@@ -20,9 +22,9 @@ ambient_skills = true
 tools = ["read", "grep", "find", "ls"]
 ```
 
-`enabled` is the master switch. A scope can independently opt out through the explicit management call `pi_context` with `inheritance: false`; explicit `inheritance` or `codex_home` parameters also authorize rebinding. This tool is retained outside the daily discovery catalog. Ordinary first use opens a scope through `pi_spawn_agent(cwd=workspace)`; CLI scope management and worktree binding are described in [lifecycle.md](lifecycle.md#scope-与-worktree). Profiles can disable Pi's ambient extensions or skills separately. Disabling Codex inheritance does not disable Pi resources or the worker's base environment binding.
+`enabled` is the master switch. A scope can independently opt out through the explicit management call `pi_context` with `inheritance: false`; explicit `inheritance`, `host_source`, `codex_home` or `agy_home` parameters also authorize rebinding. This tool is retained outside the daily discovery catalog. Ordinary first use opens a scope through `pi_spawn_agent(cwd=workspace)`; CLI scope management and worktree binding are described in [lifecycle.md](lifecycle.md#scope-与-worktree). Profiles can disable Pi's ambient extensions or skills separately. Disabling host inheritance does not disable Pi resources or the worker's base environment binding.
 
-A scope's Codex source resolves from explicit `codex_home`, then the opening client's `CODEX_HOME`, then `~/.codex`. Explicit missing directories are errors; an absent default source is empty. The source path and mode are persisted. A client resolving a different source for an existing scope gets `inheritance_source_conflict` unless it explicitly rebinds.
+A scope's host source resolves from explicit `host_source` / `codex_home` / `agy_home`, then `[inheritance].host_source`, then the calling MCP adapter (`--host agy` vs Codex), defaulting to `codex`. For Codex, the home resolves from explicit `codex_home`, then `CODEX_HOME`, then `~/.codex`. For Antigravity (AGY), it resolves from explicit `agy_home`, then `ANTIGRAVITY_CONFIG_DIR`, then `~/.gemini/config`. Explicit missing directories are errors; an absent default global directory still collects workspace `.agents/skills` (and AGY workspace `skills.json`/`plugins.json`). The host type, path and mode are persisted per scope (SQLite schema v8). A client resolving a different host or source for an existing scope gets `inheritance_source_conflict` unless it explicitly rebinds.
 
 `subagent-pi codex` recognizes `-C`, `--cd`, `--cd=DIR` and `-CDIR` before `--`, binds that workspace, and forwards arguments unchanged. `subagent-pi doctor --inheritance` reports bound sources, skills, server dispositions and missing variable names without credential values.
 
@@ -103,6 +105,20 @@ On modern HTTP calls, valid schema `x-mcp-header` annotations mirror string, saf
 HTTP JSON/SSE exchanges share one deadline across headers, body and parsing. Redirects remain within the original origin: 307/308 preserve the request; 301/302/303 become bodyless GETs. Loops and excessive hops fail before sending to the rejected target.
 
 Each stdio connection owns exactly one process. Exit or EPIPE ends its pending requests; only a subsequent explicit operation creates and initializes a replacement. Response, timeout, cancellation and close share request cleanup. Failed cancellation notifications remain best-effort and never turn cancellation into success.
+
+## Antigravity (AGY) inheritance
+
+When a scope is bound to host `agy`, the bridge registers as **`agy_mcp`** (keeping `codex_mcp` for Codex scopes) and reads user/workspace Antigravity configuration in place:
+
+- **Skills**: profile paths, workspace `.agents/skills` (and `.agent`/`_agents`/`_agent` up to the git root) plus `skills.json` manifests (`entries`, `inherits`, `include_only`, `exclude`), global `<agy_home>/skills` + `<agy_home>/skills.json`, and enabled user plugins' `skills/` directories.
+- **Enabled user plugins**: discovered from workspace `.agents/plugins/*/` + `plugins.json` and global `<agy_home>/plugins/*/` + `<agy_home>/plugins.json`. `<agy_home>/config.json` `plugins.<dir>.enabled` takes precedence over `plugin.json`'s `disabled` flag. Built-in plugins (`/builtin/plugins/`) and `subagent-pi` itself are always excluded.
+- **Rules**: AGY `rules/` (`AGENTS.md`, `GEMINI.md`, glob rules) are **not** inherited; managed children continue to read only Pi's global context and `<scope cwd>/SUBAGENT-PI.md`.
+- **MCP servers**: read from `<agy_home>/mcp_config.json` (JSONC) and each enabled user plugin's `mcp_config.json` (namespaced `<plugin_dir>_<server>`), expanding `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` in `args`/`cwd`/`env` and exporting them to plugin stdio servers. Approval defaults to `confirm` (matching AGY's default Ask policy).
+- **Fail-closed AGY MCP compatibility (`subagent_pi/agy_config.py`)**:
+  - Mapped: `command`, `args`, `env`, `cwd`, `url`, `serverUrl`, `headers`, `disabled`, `enabledTools`, `disabledTools`, `timeoutSeconds`.
+  - Accepted with diagnostic (no child effect): `tools` (`eager`/`background` host UI hints), `type`.
+  - Explicitly unsupported (excluded with diagnostic): `oauth`, `authProviderType` (e.g. `google_credentials`), `variables` (interactive setup credentials), and any unexpanded `${...}` placeholder. Managed children never read `~/.gemini/antigravity/mcp_oauth_tokens.json`.
+  - Unknown fields fail closed; recursion guards reject `bin/subagent-pi`, `scripts/mcp-launcher.mjs` and `-m subagent_pi`.
 
 ## Environment, readiness and recovery
 

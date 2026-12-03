@@ -22,7 +22,7 @@ with zipfile.ZipFile(a.output,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for f in sorted(files,key=lambda path: path.relative_to(ROOT).parts):
         info=zipfile.ZipInfo('subagent-pi/'+f.relative_to(ROOT).as_posix(),date_time=(2026,9,14,0,0,0))
         info.create_system=3
-        executable=f.name=='subagent-pi' or f.parent.name=='scripts' and f.suffix=='.py'
+        executable=f.name=='subagent-pi' or f.parent.name=='scripts' and f.suffix in ('.py','.mjs')
         info.external_attr=((0o100755 if executable else 0o100644)<<16)
         info.compress_type=zipfile.ZIP_DEFLATED
         z.writestr(info,f.read_bytes())

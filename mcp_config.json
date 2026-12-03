@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "pi": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/mcp-launcher.mjs",
+        "--host",
+        "agy"
+      ],
+      "timeoutSeconds": 3630,
+      "tools": {
+        "pi_wait_agent_background": {
+          "background": "always"
+        }
+      }
+    }
+  }
+}

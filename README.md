@@ -1,16 +1,16 @@
-# Subagent Pi — Codex 插件
+# Subagent Pi — Codex / Antigravity 插件
 
 ![Subagent Pi](assets/subagent-pi.gif)
 
 **MCP + 极薄 Skill + CLI + 一个持久化运行时。无 hooks。**
 
-让 Codex 把本地 Pi coding agent 当成可控制的外部子代理：异步启动、任务内消息和后续工作、检查工作轨迹、中断、卸载、恢复会话、收取结果。
+让 Codex 或 Antigravity (AGY) 把本地 Pi coding agent 当成可控制的外部子代理：异步启动、任务内消息和后续工作、检查工作轨迹、中断、卸载、恢复会话、收取结果。
 
-这是完整源码版 `0.7.0`，针对 **Linux / WSL2 / Windows 原生，Python 3.11+**。运行时使用 Python 标准库、Node.js 22.19+ 和已安装 Pi ≥0.99.1 的 SDK，无额外 pip/npm 构建依赖；Pi 和 Codex 需要你已自行安装。它不进入 Codex 原生 `/agents`；父代理唤醒使用 Codex 官方消息队列，无需 hooks，适用范围见下文。
+这是完整源码版 `0.8.0`，针对 **Linux / WSL2 / Windows 原生，Python 3.11+**（不支持 macOS）。运行时使用 Python 标准库、Node.js 22.19+ 和已安装 Pi ≥0.99.1 的 SDK，无额外 pip/npm 构建依赖；Pi 与宿主（Codex 或 Antigravity）需要你已自行安装。它不进入 Codex 原生 `/agents` 或 AGY 原生 `invoke_subagent`/`swarm`；Codex 父代理唤醒使用 Codex 官方消息队列，AGY 使用原生后台等待工具 `pi_wait_agent_background`，无需 hooks。
 
 受管子进程使用原版 Pi 的公开 SDK，无需修改 Pi；版本证据和测试边界见 [测试指南](docs/testing.md)。主代理使用 V2 风格的消息、后续任务和软中断操作；中断通常保留进程，无法确认整个任务退出时核验并终止进程组或 Windows Job。空闲进程默认 30 分钟后自动卸载，session 和结果保留。详见 [操作语义](docs/lifecycle.md)。
 
-受管子代理加载 Pi 自身的全局/项目 extensions、packages、skills、prompt templates、themes 与 settings（SDK 的 settings 更新仅在子进程内存中保存）；`ambient_extensions`/`ambient_skills` 默认 `true`。上下文文件单独处理：保留 Pi 配置目录的全局 `AGENTS.md`，不加载子代理工作目录及其父目录的 `AGENTS.md`；改为读取打开 scope 的 Codex 工作目录下的 `SUBAGENT-PI.md`。新建与 respawn 时重新读取，即使子代理在另一个 cwd 执行也一样。Pi 配置目录沿用打开 scope 的客户端进程里的 `PI_CODING_AGENT_DIR`（未设置即 Pi 默认 `$HOME/.pi/agent`，跨 daemon 重启保持）。在此之上按需继承 Codex 全局 skills（`~/.codex/skills`）与 MCP（`~/.codex/config.toml` 的 `mcp_servers`）；普通 `pi` 不受影响。
+受管子代理加载 Pi 自身的全局/项目 extensions、packages、skills、prompt templates、themes 与 settings（SDK 的 settings 更新仅在子进程内存中保存）；`ambient_extensions`/`ambient_skills` 默认 `true`。上下文文件单独处理：保留 Pi 配置目录的全局 `AGENTS.md`，不加载子代理工作目录及其父目录的 `AGENTS.md`；改为读取打开 scope 的工作目录下的 `SUBAGENT-PI.md`。新建与 respawn 时重新读取，即使子代理在另一个 cwd 执行也一样。Pi 配置目录沿用打开 scope 的客户端进程里的 `PI_CODING_AGENT_DIR`（未设置即 Pi 默认 `$HOME/.pi/agent`，跨 daemon 重启保持）。在此之上按调用宿主自动继承 skills 与 MCP：Codex 继承 `~/.codex`（桥接工具 `codex_mcp`），Antigravity 继承 `~/.gemini/config` 及已启用用户插件（桥接工具 `agy_mcp`，不继承内置插件、rules 或 OAuth/ADC 凭据）；普通 `pi` 不受影响。
 
 同名 skills 由 Pi 自己在加载边界裁决：Pi 已加载的同名 skill 保留，Codex 版本不会被注册；每次 boot 都会把结果记进 `inheritance_skills` 事件（跳过的 Codex 路径 + 保留的 Pi 路径）。MCP 不按 server 名去重，因为 Pi 没有 MCP 体系、也不提供 server 注册表（只保证 `(server, tool)` 寻址：不同 server 的同名工具互不冲突）。`access=read` 只约束本插件控制的 builtin 与 MCP 暴露面，不声称"只具备只读工具"、也不是 OS 沙箱。详见 `docs/inheritance.md`。
 
@@ -42,7 +42,24 @@ Windows 的 Codex、插件和 Pi 均原生运行；Pi 默认使用 Git Bash，�
 
 安装脚本不直接改写 `~/.codex/config.toml`，不修改 `~/.pi`，也不安装任何 hooks。`--register` 仅调用你现有的 `codex plugin marketplace add`。不支持该命令的版本可采用 `docs/getting-started.md` 的 MCP+Skill 手动回退方式。
 
-建议在项目目录中启动：
+### Antigravity (AGY) 安装
+
+直接通过 AGY CLI 安装仓库，或使用 `scripts/install.py` 安装到 `~/.gemini/config/plugins/subagent-pi` 并同步安装 CLI：
+
+```bash
+# 方式 1：安装到 AGY 并生成固定 Python 路径与 CLI 链接（可同时传 --target both 装双宿主）
+python3 scripts/install.py --target agy --pi "$(command -v pi)"
+export PATH="$HOME/.local/bin:$PATH"
+subagent-pi doctor
+
+# 方式 2：直接通过 AGY 插件命令校验并安装源码目录（Linux/WSL2/Windows 通用）
+agy plugin validate .
+agy plugin install .
+```
+
+AGY 下默认保持 lazy loading，MCP 服务名为 `subagent-pi_pi`，超时已配置 `timeoutSeconds: 3630`。支持两种等待方式：`pi_wait_agent`（前台阻塞或 `timeout_seconds=0` 即刻查看）和 `pi_wait_agent_background`（AGY 原生后台异步唤醒）。由于 AGY 共享同一 MCP 进程，首次 `pi_spawn_agent(cwd=...)` 返回的 `scope` 需在后续调用显式传入。如需免弹窗自动批准工具，可在 AGY 权限策略放行 `mcp(subagent-pi_pi/*)`。
+
+建议在 Codex 项目目录中启动：
 
 ```bash
 cd /absolute/path/to/project

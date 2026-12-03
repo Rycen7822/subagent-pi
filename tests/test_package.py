@@ -109,6 +109,49 @@ class PackageTests(unittest.TestCase):
             r2=subprocess.run(cmd,capture_output=True,text=True,timeout=20)
             self.assertNotEqual(r2.returncode,0)
             self.assertIn('Already installed',r2.stderr)
+
+    def test_agy_and_both_install_targets_and_node_mcp_launcher(self):
+        with tempfile.TemporaryDirectory(prefix='subagent-pi-agy-install-') as tmp:
+            base=Path(tmp); dest=base/'marketplace'; agy_root=base/'gemini-plugins'; agy_dest=agy_root/'subagent-pi'; bins=base/'bin'; home=base/'state'
+            cmd=[sys.executable,str(ROOT/'scripts/install.py'),'--target','both','--dest',str(dest),'--agy-dest',str(agy_dest),'--bin-dir',str(bins),'--state-home',str(home)]
+            r=subprocess.run(cmd,capture_output=True,text=True,timeout=20)
+            self.assertEqual(r.returncode,0,r.stderr)
+            manifest=json.loads((agy_dest/'plugin.json').read_text(encoding='utf-8'))
+            self.assertEqual(manifest['name'],'subagent-pi')
+            self.assertEqual(manifest['version'],__version__)
+            self.assertTrue((agy_dest/manifest['logo']).is_file())
+            self.assertFalse((agy_dest/'.antigravity-plugin').exists())
+            self.assertFalse((agy_dest/'.codex-plugin').exists())
+            self.assertFalse((agy_dest/'.mcp.json').exists())
+            self.assertFalse((agy_dest/'mcp.json').exists())
+            self.assertFalse((agy_dest/'AGENTS.md').exists())
+            self.assertEqual(sorted(p.name for p in agy_root.iterdir()),['subagent-pi'])
+            mcp_cfg=json.loads((agy_dest/'mcp_config.json').read_text(encoding='utf-8'))['mcpServers']['pi']
+            self.assertEqual(mcp_cfg['command'],str(Path(sys.executable).resolve()))
+            self.assertEqual(mcp_cfg['args'],[str(agy_dest/'bin/subagent-pi'),'mcp','--host','agy'])
+            self.assertEqual(mcp_cfg['env']['PI_AGENTS_HOME'],str(home))
+            from subagent_pi.common import MAX_WAIT_SECONDS
+            self.assertGreaterEqual(mcp_cfg['timeoutSeconds'],MAX_WAIT_SECONDS+30)
+            self.assertEqual(mcp_cfg['tools']['pi_wait_agent_background']['background'],'always')
+            r_up=subprocess.run(cmd+['--force'],capture_output=True,text=True,timeout=20)
+            self.assertEqual(r_up.returncode,0,r_up.stderr)
+            self.assertEqual(sorted(p.name for p in agy_root.iterdir()),['subagent-pi'],
+                             'stray backup directory in plugins root would be discovered as a duplicate AGY plugin')
+            if shutil.which('node'):
+                env={**os.environ,'PI_AGENTS_HOME':str(home),'PI_AGENTS_PYTHON':sys.executable}
+                with subprocess.Popen(['node',str(ROOT/'scripts/mcp-launcher.mjs'),'--host','agy'],
+                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env) as proc:
+                    proc.stdin.write(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}\n')
+                    proc.stdin.write(b'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n')
+                    proc.stdin.flush(); proc.stdin.close()
+                    init_reply=json.loads(proc.stdout.readline().decode('utf-8'))
+                    list_reply=json.loads(proc.stdout.readline().decode('utf-8'))
+                    proc.wait(timeout=10)
+                self.assertEqual(init_reply['result']['serverInfo']['version'],__version__)
+                names={t['name'] for t in list_reply['result']['tools']}
+                self.assertEqual(len(names),10)
+                self.assertIn('pi_wait_agent_background',names)
+                self.assertIn('pi_wait_agent',names)
     def test_pid_reuse_is_not_live_owner(self):
         with patch('subagent_pi.common.process_identity',return_value='boot:new-tick'):
             self.assertFalse(live_identity(123,'boot:old-tick'))

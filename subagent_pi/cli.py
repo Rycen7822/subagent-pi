@@ -18,12 +18,14 @@ def parser():
     p.add_argument('--version',action='version',version=__version__)
     p.add_argument('--home',type=Path,help='State directory (or PI_AGENTS_HOME)')
     sub=p.add_subparsers(dest='command',required=True)
-    sub.add_parser('mcp',help='Run the MCP stdio adapter (stdout is protocol only)')
+    m=sub.add_parser('mcp',help='Run the MCP stdio adapter (stdout is protocol only)')
+    m.add_argument('--host',choices=['auto','codex','agy'],default=os.environ.get('PI_AGENTS_HOST','auto'),help='Host adapter mode (auto, codex or agy)')
     d=sub.add_parser('daemon'); ds=d.add_subparsers(dest='action',required=True)
     for x in ('run','start','status'): ds.add_parser(x)
     ds.add_parser('stop').add_argument('--force',action='store_true')
     s=sub.add_parser('scope'); ss=s.add_subparsers(dest='action',required=True)
     so=ss.add_parser('open'); so.add_argument('--cwd',default=os.getcwd()); so.add_argument('--scope'); so.add_argument('--label',default='CLI delegation')
+    so.add_argument('--host-source',choices=['auto','codex','agy']); so.add_argument('--codex-home'); so.add_argument('--agy-home')
     ss.add_parser('list')
     for name in ('list','spawn','send','steer','follow-up','send-message','followup-task','wait','inspect','result','interrupt','close','respawn','resume','answer'):
         q=sub.add_parser(name)
@@ -54,9 +56,10 @@ def parser():
         if name=='answer':
             q.add_argument('ui_request_id'); q.add_argument('--answer',required=True,help='Text, or JSON true/false for confirmation')
     d=sub.add_parser('doctor',help='Diagnostics; add --inheritance for source/skill/server names only')
-    d.add_argument('--inheritance',action='store_true',help='Include Codex inheritance diagnostics (names only, no values)')
+    d.add_argument('--inheritance',action='store_true',help='Include host inheritance diagnostics (names only, no values)')
     g=sub.add_parser('guide'); g.add_argument('topic',nargs='?',default='getting-started'); g.add_argument('--section'); g.add_argument('--offset',type=int,default=0); g.add_argument('--max-bytes',type=int,default=4096)
-    sub.add_parser('schemas',help='Print the exact MCP tool definitions')
+    sc=sub.add_parser('schemas',help='Print the exact MCP tool definitions')
+    sc.add_argument('--host',choices=['codex','agy'],default='codex',help='Host tool catalog to print')
     c=sub.add_parser('call',help='Generic CLI/IPC API for scripts; accepts a JSON object'); c.add_argument('operation'); c.add_argument('--json',default='-',help='JSON text or - for stdin')
     cx=sub.add_parser('codex',help='Launch Codex with a durable scope (not a hook)'); cx.add_argument('codex_args',nargs=argparse.REMAINDER)
     return p
@@ -78,13 +81,16 @@ def split_codex_cwd(tail):
         i+=1
     return cwd,list(tail)
 
-def source_snapshot(home):
+def source_snapshot(home, host=None):
     """Trusted client-side env snapshot for scope binding; never model-visible."""
     from .inheritance import scope_source_snapshot
     from .parent import capture
     environ = dict(os.environ)
-    source = scope_source_snapshot(home, environ)
-    source['parent'] = capture(environ, environ.get('CODEX_THREAD_ID'))
+    parent = capture(environ, environ.get('CODEX_THREAD_ID'))
+    effective_host = 'codex' if parent else (host if host in ('codex', 'agy') else None)
+    source = scope_source_snapshot(home, environ, host=effective_host)
+    if effective_host: source['host'] = effective_host
+    source['parent'] = parent
     return source
 
 def guide(args):
@@ -111,7 +117,7 @@ async def execute(args):
     cmd=args.command
     if cmd=='mcp':
         from .mcp import serve_mcp
-        await serve_mcp(home); return None
+        await serve_mcp(home, host=args.host); return None
     if cmd=='daemon':
         if args.action=='run':
             from .daemon import serve
@@ -119,12 +125,19 @@ async def execute(args):
         if args.action=='stop': return await request(home,'shutdown',{'force':args.force},autostart=False)
         return await request(home,'ping',{},autostart=args.action=='start')
     if cmd=='scope':
-        return await request(home,'scope_open',{'cwd':str(Path(args.cwd).expanduser().resolve()),'label':args.label,**({'scope':args.scope} if args.scope else {})},source=source_snapshot(home)) if args.action=='open' else await request(home,'scope_list',{})
+        if args.action=='open':
+            payload={'cwd':str(Path(args.cwd).expanduser().resolve()),'label':args.label}
+            if args.scope: payload['scope']=args.scope
+            if args.host_source: payload['host_source']=args.host_source
+            if args.codex_home: payload['codex_home']=args.codex_home
+            if args.agy_home: payload['agy_home']=args.agy_home
+            return await request(home,'scope_open',payload,source=source_snapshot(home,host=args.host_source))
+        return await request(home,'scope_list',{})
     if cmd=='doctor': return await request(home,'doctor',{'inheritance':getattr(args,'inheritance',False)})
     if cmd=='guide': return guide(args)
     if cmd=='schemas':
-        from .schema import TOOLS
-        return [{k:v for k,v in t.items() if k!='_op'} for t in TOOLS]
+        from .schema import tools_for_host
+        return [{k:v for k,v in t.items() if k!='_op'} for t in tools_for_host(args.host)]
     if cmd=='call':
         raw=sys.stdin.read() if args.json=='-' else args.json
         payload=json.loads(raw)

@@ -22,17 +22,19 @@ event_max_count_per_agent = 20000
 
 resident_idle_timeout_seconds 是已结算 resident 的卸载阈值，默认 30 分钟，区别于 default_idle_timeout_seconds 的模型静默检测。无任务、无待答问题且持有者/generation 一致才卸载；读取与遥测不会续期，空闲消息会续期。
 
-## Codex 继承（受管子代理）
+## 宿主继承（Codex / Antigravity）
 
 ```toml
 [inheritance]
-enabled = true   # 总开关（默认 true）
-skills = true    # 继承 <codex_home>/skills
-mcp = true       # 继承 config.toml 的 mcp_servers
-# codex_home = "/abs/path"  # 显式受信任来源；缺省按 显式设置 → CODEX_HOME → ~/.codex 解析
+enabled = true       # 总开关（默认 true）
+skills = true        # 继承宿主 skills 与项目 .agents/skills
+mcp = true           # 继承宿主 MCP servers
+host_source = "auto" # auto（按调用宿主自动分流）| codex | agy
+# codex_home = "/abs/path"  # 显式受信任 Codex 来源；缺省按 显式设置 → CODEX_HOME → ~/.codex
+# agy_home = "/abs/path"    # 显式受信任 AGY 来源；缺省按 显式设置 → ANTIGRAVITY_CONFIG_DIR → ~/.gemini/config
 ```
 
-来源在 scope 绑定时确定并持久化（非秘密字段）；显式 `codex_home` 或已设置的 `CODEX_HOME` 不存在时报错而非静默回退。环境变量的**值**只保存在 daemon 内存中，重启后需所属客户端重新绑定；子进程基础环境同样来自 scope 快照（不复制 daemon 全量环境），模型认证如依赖环境变量，需在 `child_env` 中显式授权（只写名字，值不落盘）。respawn 总是从原文件重建继承，不追加历史参数。诊断：`subagent-pi doctor --inheritance`。完整语义（冲突策略、只读子代理、审批模型、required 回执、取消的"结果未知"语义）见 `docs/inheritance.md`。
+来源与宿主类型（`codex` / `agy`）在 scope 绑定时确定并持久化（非秘密字段）；显式 `codex_home`/`agy_home` 或已设置的 `CODEX_HOME`/`ANTIGRAVITY_CONFIG_DIR` 不存在时报错而非静默回退。即使默认全局目录不存在，项目工作区的 `.agents/skills`（以及 AGY 下的 `.agents/skills.json` / `.agents/plugins.json`）仍会被收集。环境变量的**值**只保存在 daemon 内存中，重启后需所属客户端重新绑定；子进程基础环境同样来自 scope 快照（不复制 daemon 全量环境），模型认证如依赖环境变量，需在 `child_env` 中显式授权（只写名字，值不落盘）。respawn 总是从原文件重建继承，不追加历史参数。诊断：`subagent-pi doctor --inheritance`。完整语义见 `docs/inheritance.md`。
 
 ## Profiles
 

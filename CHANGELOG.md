@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- **Antigravity (AGY) 深度双宿主兼容**：同仓库无损同时支持 Codex 与 Antigravity，新增 `.antigravity-plugin/plugin.json`、方形 `assets/logo.svg`、`mcp_config.json`（默认 lazy loading、`timeoutSeconds: 3630`、服务名 `subagent-pi_pi`）及跨平台 Node 启动器 `scripts/mcp-launcher.mjs`，支持 `agy plugin validate` / `agy plugin install` 开箱即用。
+- **AGY 共享进程隔离与双等待模式**：`subagent-pi mcp --host agy` 在共享无身份进程下禁用全局 `active_scopes[None]` / `bound_scopes` 复用，要求后续调用显式传入 `scope` 杜绝多会话串账本；AGY 下额外暴露 `pi_wait_agent_background`（`background: "always"` 原生异步唤醒），同时保留前台阻塞 `pi_wait_agent`；Codex 维持 9 个日常工具不变。
+- **多宿主继承与数据库 Schema v8**：新增 `subagent_pi/agy_config.py`，按调用宿主自动分流继承源（`[inheritance].host_source` / `agy_home`），AGY 下继承 `~/.gemini/config`、已启用用户插件的 skills/MCP（JSONC、`${PLUGIN_ROOT}`/`${PLUGIN_DATA}`、`skills.json`/`plugins.json`）并注册 `agy_mcp` 桥接工具（排除 builtin 插件、rules 与 OAuth/ADC/交互式 variables）；修复无全局宿主目录时跳过工作区 `.agents/skills` 的问题。
+- **安装器与校验扩展**：`scripts/install.py` 新增 `--target codex|agy|both` 与 `--agy-dest`；`scripts/validate_package.py` 与测试套件覆盖 AGY 清单、共享隔离、后台等待交付与多宿主继承。
+
 ## Unreleased
 
 - 拆分 MCP 扩展入口、共享协议与 stdio/HTTP 传输；MCP 配置策略独立于技能继承，统一输入投递、凭证解析和有界 HTTP 读流，消除任务队列的平行数组；工具目录截断改为线性计量，技能匹配与父通知分页减少重复计算。功能、协议与账本格式不变。

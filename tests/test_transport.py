@@ -1308,3 +1308,38 @@ class LivePiLifecycleTests(McpHarness, unittest.IsolatedAsyncioTestCase):
         done=await self.tool('pi_wait_agent',{'scope':scope,'run_ids':[a['run_id']],'timeout_seconds':8})
         self.assertFalse(done['timed_out'],done)
         self.assertEqual(await self.results(scope,done['runs']),['MOCK_REPLY_1'])
+
+
+class AgyHostTransportTests(McpHarness, unittest.IsolatedAsyncioTestCase):
+    async def start_mcp(self):
+        env=os.environ.copy(); env['PI_AGENTS_HOME']=str(self.home); env.pop('PI_AGENTS_SCOPE',None)
+        env.pop('CODEX_THREAD_ID',None); env.pop('CODEX_SESSION_ID',None)
+        env.update(getattr(self,'mcp_env',{}))
+        self.mcp=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'bin/subagent-pi'),'mcp','--host','agy',
+            stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,env=env,limit=8*1024*1024)
+        self.stderr_task=asyncio.create_task(self.mcp.stderr.read())
+
+    async def test_agy_host_exposes_dual_wait_tools_and_isolates_shared_scopes(self):
+        init=await self.initialize()
+        self.assertIn('pi_wait_agent_background',init['result']['instructions'])
+        listed=await self.rpc('tools/list')
+        names={t['name'] for t in listed['result']['tools']}
+        self.assertEqual(len(names),10)
+        self.assertIn('pi_wait_agent',names)
+        self.assertIn('pi_wait_agent_background',names)
+        ws2=self.root/'workspace2'; ws2.mkdir()
+        first=await self.tool('pi_spawn_agent',{'cwd':str(self.workspace),'name':'chat-a','task':'delay=0.1|chat-a','access':'read','request_id':'agy-a1'})
+        second=await self.tool('pi_spawn_agent',{'cwd':str(self.workspace),'name':'chat-b','task':'delay=0.1|chat-b','access':'read','request_id':'agy-b1'})
+        third=await self.tool('pi_spawn_agent',{'cwd':str(ws2),'name':'chat-c','task':'delay=0.1|chat-c','access':'read','request_id':'agy-c1'})
+        self.assertEqual(len({first['scope'],second['scope'],third['scope']}),3)
+        missing=await self.rpc('tools/call',{'name':'pi_list_agents','arguments':{}})
+        self.assertTrue(missing['result']['isError'])
+        self.assertEqual(self.unpack(missing)['error']['code'],'invalid_argument')
+        done=await self.tool('pi_wait_agent_background',{'scope':first['scope'],'run_ids':[first['run_id']],'timeout_seconds':8})
+        self.assertFalse(done['timed_out'])
+        self.assertEqual(done['runs'][0]['state'],'completed')
+        self.assertIn('chat-a',done['runs'][0]['result']['text'])
+        after=await self.tool('pi_list_agents',{'scope':first['scope']})
+        self.assertEqual(after['outstanding']['total'],0)
+        await self.tool('pi_wait_agent',{'scope':second['scope'],'run_ids':[second['run_id']],'timeout_seconds':8})
+        await self.tool('pi_wait_agent',{'scope':third['scope'],'run_ids':[third['run_id']],'timeout_seconds':8})

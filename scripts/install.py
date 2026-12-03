@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Install a self-contained local Codex marketplace. Never edits Pi config or registers hooks."""
+"""Install Subagent Pi for Codex and/or Antigravity (AGY). Never edits Pi config or registers hooks."""
 from __future__ import annotations
 import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,37 +16,40 @@ sys.path.insert(0,str(SOURCE))
 sys.path.insert(0,str(SOURCE/'scripts'))
 from ship_manifest import ship_files
 from subagent_pi import __version__, locks
-from subagent_pi.common import IS_WINDOWS, AgentError
+from subagent_pi.common import IS_WINDOWS, MAX_WAIT_SECONDS, AgentError
 from subagent_pi.common import atomic_json, atomic_write, state_home
 
-def install(args):
-    if not (sys.platform.startswith('linux') or IS_WINDOWS): raise RuntimeError('Linux/WSL2 or Windows is required')
-    if sys.version_info<(3,11): raise RuntimeError('Python 3.11 or newer is required')
+
+def _check_daemon_stopped(home: Path):
+    lock=home/'daemon.lock'
+    if lock.exists():
+        with lock.open('r+') as f:
+            if not locks.try_lock(f.fileno()):
+                raise RuntimeError('Daemon is running. Close agents and run subagent-pi daemon stop before upgrading.')
+
+
+def _stage_payload(stage_dir: Path):
+    for source in ship_files(SOURCE):
+        target = stage_dir/'payload'/source.relative_to(SOURCE)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    launcher=stage_dir/'payload/bin/subagent-pi'
+    launcher.write_text('#!'+str(Path(sys.executable).resolve())+'\n'+launcher.read_text(encoding='utf-8').split('\n',1)[1],encoding='utf-8')
+
+
+def _install_codex(args, home: Path) -> Path:
     destination=args.dest.expanduser().resolve()
     if destination==SOURCE or destination.is_relative_to(SOURCE):
         raise RuntimeError('Installation destination must be outside the source directory')
     plugin=destination/'plugins/subagent-pi'
-    home=args.state_home.expanduser().resolve() if args.state_home else state_home()
-    if plugin.exists():
-        if not args.force: raise RuntimeError('Already installed. Drain the daemon and use --force for an explicit replacement.')
-        lock=home/'daemon.lock'
-        if lock.exists():
-            with lock.open('r+') as f:
-                if not locks.try_lock(f.fileno()): raise RuntimeError('Daemon is running. Close agents and run subagent-pi daemon stop before upgrading.')
+    if plugin.exists() and not args.force:
+        raise RuntimeError('Already installed. Drain the daemon and use --force for an explicit replacement.')
     destination.mkdir(parents=True,exist_ok=True)
     (destination/'plugins').mkdir(exist_ok=True)
     stage=Path(tempfile.mkdtemp(prefix='.subagent-pi-stage-',dir=destination))
     try:
-        # Install the exact release file set; never traverse private/cache trees.
-        for source in ship_files(SOURCE):
-            target = stage/'payload'/source.relative_to(SOURCE)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
+        _stage_payload(stage)
         entry=str(plugin/'bin/subagent-pi')
-        # Portable commands must stay inside the plugin; pin Python in the launcher.
-        launcher=stage/'payload/bin/subagent-pi'
-        launcher.write_text('#!'+str(Path(sys.executable).resolve())+'\n'+launcher.read_text().split('\n',1)[1],encoding='utf-8')
-        from subagent_pi.common import MAX_WAIT_SECONDS
         server={'command':str(Path(sys.executable).resolve()),'args':[entry,'mcp'],'env':{'PI_AGENTS_HOME':str(home)},
                 'env_vars':['XDG_RUNTIME_DIR','CODEX_HOME'],'tool_timeout_sec':MAX_WAIT_SECONDS + 30}
         if IS_WINDOWS: server['env']['PYTHONUTF8']='1'
@@ -64,6 +68,66 @@ def install(args):
             raise
         os.chmod(plugin/'bin/subagent-pi',0o755)
     finally: shutil.rmtree(stage,ignore_errors=True)
+    market=destination/'.agents/plugins/marketplace.json'
+    atomic_json(market,{'name':'subagent-pi-local','interface':{'displayName':'Subagent Pi Local'},'plugins':[
+        {'name':'subagent-pi','source':{'source':'local','path':'./plugins/subagent-pi'},
+         'policy':{'installation':'AVAILABLE','authentication':'ON_INSTALL'},'category':'Productivity'}]})
+    return plugin
+
+
+def _install_agy(args, home: Path) -> Path:
+    plugin=args.agy_dest.expanduser().resolve()
+    if plugin==SOURCE or plugin.is_relative_to(SOURCE):
+        raise RuntimeError('AGY installation destination must be outside the source directory')
+    if plugin.exists() and not args.force:
+        raise RuntimeError(f'AGY plugin already installed at {plugin}. Drain the daemon and use --force for an explicit replacement.')
+    plugin.parent.mkdir(parents=True,exist_ok=True)
+    stage=Path(tempfile.mkdtemp(prefix='.subagent-pi-agy-stage-',dir=plugin.parent))
+    backup=plugin.parent/f'.subagent-pi-backup-{os.getpid()}'
+    try:
+        _stage_payload(stage)
+        payload=stage/'payload'
+        entry=str(plugin/'bin/subagent-pi')
+        env={'PI_AGENTS_HOME':str(home)}
+        if IS_WINDOWS: env['PYTHONUTF8']='1'
+        mcp_cfg={
+            'mcpServers': {
+                'pi': {
+                    'command': str(Path(sys.executable).resolve()),
+                    'args': [entry, 'mcp', '--host', 'agy'],
+                    'env': env,
+                    'timeoutSeconds': MAX_WAIT_SECONDS + 30,
+                    'tools': {
+                        'pi_wait_agent_background': {'background': 'always'}
+                    },
+                }
+            }
+        }
+        atomic_json(payload/'mcp_config.json', mcp_cfg)
+        # Promote native AGY manifest and prune Codex-only files so the installed
+        # copy passes `agy plugin validate --strict` without shadowed-file warnings.
+        agy_manifest=payload/'.antigravity-plugin/plugin.json'
+        if agy_manifest.is_file():
+            shutil.copy2(agy_manifest, payload/'plugin.json')
+            shutil.rmtree(payload/'.antigravity-plugin', ignore_errors=True)
+        for stray in ('.codex-plugin', '.mcp.json', 'mcp.json', 'AGENTS.md'):
+            target=payload/stray
+            if target.is_dir(): shutil.rmtree(target)
+            elif target.exists(): target.unlink()
+        if backup.exists(): shutil.rmtree(backup)
+        if plugin.exists(): plugin.rename(backup)
+        try: payload.rename(plugin)
+        except BaseException:
+            if backup.exists() and not plugin.exists(): backup.rename(plugin)
+            raise
+        if backup.exists(): shutil.rmtree(backup, ignore_errors=True)
+        os.chmod(plugin/'bin/subagent-pi',0o755)
+    finally: shutil.rmtree(stage,ignore_errors=True)
+    return plugin
+
+
+def _install_cli(args, plugin: Path) -> Path:
+    entry=str(plugin/'bin/subagent-pi')
     bin_dir=args.bin_dir.expanduser().resolve(); bin_dir.mkdir(parents=True,exist_ok=True)
     if IS_WINDOWS:
         link=bin_dir/'subagent-pi.cmd'
@@ -91,17 +155,30 @@ def install(args):
             'exit $child.ExitCode', ''
         ]),encoding='utf-8-sig')
         link.write_text('@echo off\npowershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0subagent-pi.ps1" %*\n',encoding='ascii')
-    else:
-        link=bin_dir/'subagent-pi'
-        if link.exists() or link.is_symlink():
-            same=link.is_symlink() and link.resolve()==(plugin/'bin/subagent-pi').resolve()
-            if not same and not args.force: raise RuntimeError(f'{link} already exists. Refusing to replace it without --force.')
-            link.unlink()
-        link.symlink_to(plugin/'bin/subagent-pi')
-    market=destination/'.agents/plugins/marketplace.json'
-    atomic_json(market,{'name':'subagent-pi-local','interface':{'displayName':'Subagent Pi Local'},'plugins':[
-        {'name':'subagent-pi','source':{'source':'local','path':'./plugins/subagent-pi'},
-         'policy':{'installation':'AVAILABLE','authentication':'ON_INSTALL'},'category':'Productivity'}]})
+        return link
+    link=bin_dir/'subagent-pi'
+    if link.exists() or link.is_symlink():
+        same=link.is_symlink() and link.resolve()==(plugin/'bin/subagent-pi').resolve()
+        if not same and not args.force: raise RuntimeError(f'{link} already exists. Refusing to replace it without --force.')
+        link.unlink()
+    link.symlink_to(plugin/'bin/subagent-pi')
+    return link
+
+
+def install(args):
+    if not (sys.platform.startswith('linux') or IS_WINDOWS): raise RuntimeError('Linux/WSL2 or Windows is required')
+    if sys.version_info<(3,11): raise RuntimeError('Python 3.11 or newer is required')
+    home=args.state_home.expanduser().resolve() if args.state_home else state_home()
+    want_codex=args.target in ('codex','both')
+    want_agy=args.target in ('agy','both')
+    if args.force:
+        if (want_codex and (args.dest.expanduser().resolve()/'plugins/subagent-pi').exists()) or (want_agy and args.agy_dest.expanduser().resolve().exists()):
+            _check_daemon_stopped(home)
+    codex_plugin=_install_codex(args, home) if want_codex else None
+    agy_plugin=_install_agy(args, home) if want_agy else None
+    cli_owner=codex_plugin or agy_plugin
+    assert cli_owner is not None
+    link=_install_cli(args, cli_owner)
     if args.pi:
         pi=Path(args.pi).expanduser().resolve()
         if not pi.is_file() or not os.access(pi,os.X_OK): raise RuntimeError(f'Pi executable is not executable: {pi}')
@@ -109,28 +186,38 @@ def install(args):
         if config.exists():
             print(f'Existing {config} preserved. Edit pi_command there to change the executable.')
         else: atomic_write(config,('pi_command = '+json.dumps([str(pi)])+'\n').encode())
-    print(f'Installed Subagent Pi {__version__}: {plugin}')
+    if codex_plugin:
+        print(f'Installed Subagent Pi {__version__} (Codex): {codex_plugin}')
+    if agy_plugin:
+        print(f'Installed Subagent Pi {__version__} (AGY): {agy_plugin}')
     print(f'CLI: {link}')
     print(f'State: {home}')
-    print('No hooks were installed. No ~/.pi or ~/.codex files were edited directly.')
-    if args.register:
-        codex=shutil.which('codex')
-        if not codex: raise RuntimeError('Files are installed, but codex was not found. Register the marketplace later.')
-        from subagent_pi.executables import argv
-        subprocess.run(argv(codex,'plugin','marketplace','add',str(destination)),check=True)
-    else:
-        import shlex
-        print('Register with: codex plugin marketplace add '+(quote(destination) if IS_WINDOWS else shlex.quote(str(destination))))
-    print('Next: open /plugins in Codex, install Subagent Pi from Subagent Pi Local, then start a new session.')
-    print('Add your bin directory to PATH: '+str(bin_dir))
+    print('No hooks were installed. No ~/.pi, ~/.codex, or ~/.gemini/config/config.json files were edited directly.')
+    if want_codex:
+        destination=args.dest.expanduser().resolve()
+        quote=lambda value: "'"+str(value).replace("'","''")+"'"
+        if args.register:
+            codex=shutil.which('codex')
+            if not codex: raise RuntimeError('Files are installed, but codex was not found. Register the marketplace later.')
+            from subagent_pi.executables import argv
+            subprocess.run(argv(codex,'plugin','marketplace','add',str(destination)),check=True)
+        else:
+            print('Register with: codex plugin marketplace add '+(quote(destination) if IS_WINDOWS else shlex.quote(str(destination))))
+        print('Next (Codex): open /plugins in Codex, install Subagent Pi from Subagent Pi Local, then start a new session.')
+    if want_agy:
+        print(f'Next (AGY): Antigravity discovers {agy_plugin} automatically; refresh MCP servers on upgrade. Optional auto-approve permission rule: mcp(subagent-pi_pi/*).')
+    print('Add your bin directory to PATH: '+str(args.bin_dir.expanduser().resolve()))
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--dest',type=Path,default=Path.home()/'.local/share/subagent-pi-marketplace')
+    p.add_argument('--target',choices=['codex','agy','both'],default='codex',help='Host target to install (codex, agy, or both; default codex)')
+    p.add_argument('--dest',type=Path,default=Path.home()/'.local/share/subagent-pi-marketplace',help='Codex local marketplace destination')
+    p.add_argument('--agy-dest',type=Path,default=Path.home()/'.gemini/config/plugins/subagent-pi',help='Antigravity plugin directory destination')
     p.add_argument('--bin-dir',type=Path,default=Path.home()/'.local/bin')
     p.add_argument('--state-home',type=Path)
     p.add_argument('--pi',help='Absolute path to an already installed Pi executable')
-    p.add_argument('--register',action='store_true',help='Also call codex plugin marketplace add')
+    p.add_argument('--register',action='store_true',help='Also call codex plugin marketplace add (when installing codex)')
     p.add_argument('--force',action='store_true',help='Explicitly replace an existing installation; refuses a live daemon')
     try: install(p.parse_args())
     except (OSError,RuntimeError,AgentError,subprocess.CalledProcessError) as e:

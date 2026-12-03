@@ -7,23 +7,29 @@ import sys
 from . import __version__
 from .client import call_timeout, request
 from .common import DELIVERY_OPS, AgentError, dumps
-from .schema import TOOLS, BY_NAME, validate, validate_op
+from .schema import TOOLS, BY_NAME, tools_for_host, validate, validate_op
 from .parent import capture
 from .stdio import Stdio, OutputClosed
 
 VERSIONS=('2025-06-18','2025-03-26','2024-11-05')
+HOSTS=('auto','codex','agy')
 
 def success_result(value):
     return {'content':[{'type':'text','text':dumps(value)}],
             'structuredContent':value, 'isError':False}
 
 
-def scope_source(home, parent):
+def scope_source(home, parent, host='auto'):
     from .inheritance import scope_source_snapshot
-    source = scope_source_snapshot(home, {k:v for k,v in os.environ.items() if k != 'CODEX_THREAD_ID'})
+    effective_host='codex' if parent else (host if host in ('codex','agy') else None)
+    source = scope_source_snapshot(home, {k:v for k,v in os.environ.items() if k != 'CODEX_THREAD_ID'}, host=effective_host)
+    if effective_host: source['host']=effective_host
     return {**source, 'parent':parent}
 
-async def serve_mcp(home):
+async def serve_mcp(home, host='auto'):
+    host=(host or os.environ.get('PI_AGENTS_HOST') or 'auto').strip().lower()
+    if host not in HOSTS: raise AgentError('invalid_argument',f'Unknown MCP host: {host}')
+    is_agy=host=='agy'
     stdio=await Stdio().open()
     reader=stdio.reader
     tasks={}; initialized=False
@@ -44,12 +50,17 @@ async def serve_mcp(home):
                 offered=p.get('protocolVersion')
                 version=offered if offered in VERSIONS else VERSIONS[0]
                 initialized=True
+                instructions=(
+                    'Start pi_spawn_agent with the actual workspace cwd to open a scope, then pass the returned scope explicitly on every subsequent call because Antigravity shares one MCP server across conversations. Use pi_wait_agent for foreground blocking waits or quick checks (timeout_seconds=0), and pi_wait_agent_background for long or parallel waits that wake you asynchronously. Management scope/close/recovery operations use the subagent-pi CLI. Tasks run outside Antigravity native subagents and swarms. Keep mutation request_id stable for retries.'
+                    if is_agy else
+                    'Start pi_spawn_agent with the actual workspace cwd to bind this connection. Management scope/recovery operations remain available through the CLI or explicit legacy calls. Tasks run outside the host native subagent runtime. Bound Codex parents receive queued attention on completion, failure, stop or questions. Use inspect detail=full for notification diagnostics; unbound callers must use wait. Keep mutation request_id stable for retries.'
+                )
                 result={'protocolVersion':version,'capabilities':{'tools':{'listChanged':False}},
                         'serverInfo':{'name':'subagent-pi','version':__version__},
-                        'instructions':'Start pi_spawn_agent with the actual workspace cwd to bind this connection. Management scope/recovery operations remain available through the CLI or explicit legacy calls. Tasks run outside the Codex native subagent runtime. Bound Codex parents receive queued attention on completion, failure, stop or questions. Use inspect detail=full for notification diagnostics; unbound callers must use wait. Keep mutation request_id stable for retries.'}
+                        'instructions':instructions}
             elif method=='ping': result={}
             elif not initialized: await error(rid,-32002,'Initialize first'); return
-            elif method=='tools/list': result={'tools':[{k:v for k,v in t.items() if k!='_op'} for t in TOOLS]}
+            elif method=='tools/list': result={'tools':[{k:v for k,v in t.items() if k!='_op'} for t in tools_for_host(host)]}
             elif method=='tools/call':
                 spec=BY_NAME.get(p.get('name'))
                 if not spec: await error(rid,-32602,'Unknown tool'); return
@@ -57,35 +68,42 @@ async def serve_mcp(home):
                 caller=meta.get('threadId') if isinstance(meta,dict) else None
                 parent=capture(dict(os.environ),caller)
                 caller=parent['thread_id'] if parent else None
+                shared_anonymous=is_agy and caller is None
                 args=p.get('arguments',{})
                 validate(args,spec['inputSchema'])
                 args=dict(args)
+                pinned_scope=os.environ.get('PI_AGENTS_SCOPE')
+                cached_scope=lambda cwd: pinned_scope or (None if shared_anonymous else bound_scopes.get((caller,cwd)))
                 if spec['_op']=='scope_open' and not args.get('scope'):
-                    existing=os.environ.get('PI_AGENTS_SCOPE') or bound_scopes.get((caller,args.get('cwd')))
+                    existing=cached_scope(args.get('cwd'))
                     if existing: args['scope']=existing
-                elif spec['_op']!='scope_open' and not args.get('scope') and caller in active_scopes:
-                    args['scope']=active_scopes[caller]
+                    if is_agy and 'label' not in args: args['label']='AGY Pi delegation'
+                elif spec['_op']!='scope_open' and not args.get('scope'):
+                    if pinned_scope: args['scope']=pinned_scope
+                    elif not shared_anonymous and caller in active_scopes:
+                        args['scope']=active_scopes[caller]
                 if spec['_op']=='spawn' and not args.get('scope') and args.get('cwd'):
-                    # Single-step spawn: bind the workspace exactly as an explicit
-                    # pi_context call would, then run the spawn with that scope.
-                    existing=os.environ.get('PI_AGENTS_SCOPE') or bound_scopes.get((caller,args['cwd']))
-                    lazy={'cwd':args['cwd'],**({'scope':existing} if existing else {})}
-                    source=scope_source(home,parent)
+                    # Single-step spawn: in shared anonymous AGY mode always open a fresh
+                    # scope (unless PI_AGENTS_SCOPE is pinned) so concurrent chats never collide.
+                    existing=cached_scope(args['cwd'])
+                    lazy={'cwd':args['cwd'],**({'scope':existing} if existing else {}),**({'label':'AGY Pi delegation'} if is_agy else {})}
+                    source=scope_source(home,parent,host=host)
                     opened=await request(home,'scope_open',lazy,timeout=call_timeout('scope_open',lazy,home),source=source)
-                    active_scopes[caller]=opened['scope']; bound_scopes[(caller,args['cwd'])]=opened['scope']
+                    if not shared_anonymous:
+                        active_scopes[caller]=opened['scope']; bound_scopes[(caller,args['cwd'])]=opened['scope']
                     args['scope']=opened['scope']
                 validate_op(spec['_op'],args)
                 timeout=call_timeout(spec['_op'],args,home)
                 source={'env':{},'parent':parent} if parent else None
                 if spec['_op']=='scope_open':
-                    source=scope_source(home,parent)
+                    source=scope_source(home,parent,host=host)
                 async def write_result(value):
                     await output({'jsonrpc':'2.0','id':rid,'result':success_result(value)})
                 if spec['_op'] in DELIVERY_OPS:
                     await request(home,spec['_op'],args,timeout=timeout,source=source,on_result=write_result)
                     return
                 value=await request(home,spec['_op'],args,timeout=timeout,source=source)
-                if spec['_op']=='scope_open':
+                if spec['_op']=='scope_open' and not shared_anonymous:
                     active_scopes[caller]=value['scope']; bound_scopes[(caller,args['cwd'])]=value['scope']
                 result=success_result(value)
             else: await error(rid,-32601,'Method not found'); return

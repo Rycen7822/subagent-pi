@@ -106,8 +106,9 @@ class DeliveryMigration(unittest.TestCase):
                 db.execute("DELETE FROM parent_notifications WHERE run_id='run_unread'")
             store=Store(home)
             try:
+                from subagent_pi.store import SCHEMA_VERSION
                 self.assertNotIn('ack',[c['name'] for c in store.all('PRAGMA table_info(runs)')])
-                self.assertEqual(store.one("SELECT value FROM meta WHERE key='schema'")['value'],'7')
+                self.assertEqual(store.one("SELECT value FROM meta WHERE key='schema'")['value'],str(SCHEMA_VERSION))
                 for rid in ids:
                     row=store.one("SELECT handled,state,queued_id FROM parent_notifications WHERE run_id=?",(rid,))
                     self.assertEqual(row['handled'],int(rid!='run_unread'))

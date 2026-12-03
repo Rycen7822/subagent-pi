@@ -11,7 +11,8 @@ DEFAULT = {
     'default_idle_timeout_seconds': 1800, 'max_wait_seconds': MAX_WAIT_SECONDS,
     'resident_idle_timeout_seconds': 1800,
     'event_max_count_per_agent': 20000,
-    'inheritance': {'enabled': True, 'skills': True, 'mcp': True, 'codex_home': None, 'child_env': [], 'mcp_protocol_mode': 'auto'},
+    'inheritance': {'enabled': True, 'skills': True, 'mcp': True, 'host_source': 'auto',
+                    'codex_home': None, 'agy_home': None, 'child_env': [], 'mcp_protocol_mode': 'auto'},
     'profiles': {
         'default': {'extensions': [], 'skills': [], 'ambient_extensions': True,
                     'ambient_skills': True, 'tools': ['read','bash','edit','write','grep','find','ls']},
@@ -50,18 +51,23 @@ def load_config(home: Path):
                 merged = dict(result['inheritance']); merged.update(value)
                 for flag in ('enabled','skills','mcp'):
                     if not isinstance(merged[flag],bool): raise AgentError('invalid_config',f'inheritance.{flag} must be a TOML boolean')
+                if merged['host_source'] not in ('auto','codex','agy'):
+                    raise AgentError('invalid_config','inheritance.host_source must be auto, codex or agy')
                 if merged['mcp_protocol_mode'] not in ('auto','legacy_2025_06_18','modern_2026_07_28'):
                     raise AgentError('invalid_config','inheritance.mcp_protocol_mode must be auto, legacy_2025_06_18 or modern_2026_07_28')
                 child_env = merged.get('child_env',[])
                 if not isinstance(child_env,list) or any(not isinstance(x,str) or not x.strip() for x in child_env):
                     raise AgentError('invalid_config','inheritance.child_env must be a list of environment variable names')
                 merged['child_env']=child_env
-                home = merged.get('codex_home')
-                if home is not None:
-                    if not isinstance(home,str) or not home.strip(): raise AgentError('invalid_config','inheritance.codex_home must be a path string')
-                    resolved = Path(home).expanduser().resolve()
-                    if not resolved.is_dir(): raise AgentError('invalid_config',f'inheritance.codex_home does not exist: {resolved}')
-                    merged['codex_home'] = str(resolved)
+                for home_key in ('codex_home','agy_home'):
+                    home_val = merged.get(home_key)
+                    if home_val is not None:
+                        if not isinstance(home_val,str) or not home_val.strip():
+                            raise AgentError('invalid_config',f'inheritance.{home_key} must be a path string')
+                        resolved = Path(home_val).expanduser().resolve()
+                        if not resolved.is_dir():
+                            raise AgentError('invalid_config',f'inheritance.{home_key} does not exist: {resolved}')
+                        merged[home_key] = str(resolved)
                 result['inheritance'] = merged
             else: result[key] = value
     result.setdefault('pi_command', [os.environ.get('PI_AGENTS_PI', 'pi')])

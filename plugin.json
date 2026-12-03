@@ -1,10 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "subagent-pi",
-  "version": "0.7.0",
-  "description": "Persistent Pi coding subagents for Codex: bounded inspection, steering, interruption and recovery through MCP and CLI.",
+  "version": "0.8.0",
+  "description": "Persistent Pi coding subagents for Codex and Antigravity: bounded inspection, steering, interruption and recovery through MCP and CLI.",
   "license": "MIT",
-  "keywords": ["pi", "subagent", "codex", "mcp"],
+  "keywords": ["pi", "subagent", "codex", "antigravity", "mcp"],
   "extensions": {
     "com.openai": {
       "interface": {
