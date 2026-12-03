@@ -389,17 +389,16 @@ class SdkTransport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             node_name='node.exe' if sys.platform=='win32' else 'node'
-            pi_dir=root/'pi-bin'; pi_dir.mkdir()
-            pi_bin=pi_dir/'pi'; pi_bin.write_text('#!/bin/sh\n'); pi_bin.chmod(0o755)
-            scope_dir=root/'scope-node'; scope_dir.mkdir()
-            scope_node=scope_dir/node_name; scope_node.write_text('#!/bin/sh\n'); scope_node.chmod(0o755)
-            explicit_dir=root/'explicit-node'; explicit_dir.mkdir()
-            explicit_node=explicit_dir/node_name; explicit_node.write_text('#!/bin/sh\n'); explicit_node.chmod(0o755)
+            def make_exe(rel):
+                p=root/rel; p.parent.mkdir(parents=True,exist_ok=True); p.write_text('#!/bin/sh\n'); p.chmod(0o755); return p
+            pi_bin=make_exe('pi-bin/pi')
+            scope_node=make_exe(f'scope-node/{node_name}')
+            explicit_node=make_exe(f'explicit-node/{node_name}')
             clean_env={k:v for k,v in os.environ.items() if k not in ('PI_AGENTS_NODE','XDG_DATA_HOME')}
             clean_env['XDG_DATA_HOME']=str(root/'empty-xdg')
             with patch.dict(os.environ,clean_env,clear=True):
-                self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_dir))).resolve(),scope_node.resolve())
-                self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_dir),configured_node=str(explicit_node))).resolve(),
+                self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_node.parent))).resolve(),scope_node.resolve())
+                self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_node.parent),configured_node=str(explicit_node))).resolve(),
                                  explicit_node.resolve())
                 with patch.dict(os.environ,{'PI_AGENTS_NODE':str(explicit_node)}):
-                    self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_dir))).resolve(),explicit_node.resolve())
+                    self.assertEqual(Path(resolve_node(pi_bin,path_env=str(scope_node.parent))).resolve(),explicit_node.resolve())

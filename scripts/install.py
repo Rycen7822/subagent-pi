@@ -37,6 +37,14 @@ def _stage_payload(stage_dir: Path):
     launcher.write_text('#!'+str(Path(sys.executable).resolve())+'\n'+launcher.read_text(encoding='utf-8').split('\n',1)[1],encoding='utf-8')
 
 
+def _mcp_env(home: Path) -> dict[str, str]:
+    env={'PI_AGENTS_HOME':str(home)}
+    node=shutil.which('node')
+    if node: env['PI_AGENTS_NODE']=str(Path(node).resolve())
+    if IS_WINDOWS: env['PYTHONUTF8']='1'
+    return env
+
+
 def _install_codex(args, home: Path) -> Path:
     destination=args.dest.expanduser().resolve()
     plugin=destination/'plugins/subagent-pi'
@@ -46,11 +54,7 @@ def _install_codex(args, home: Path) -> Path:
     try:
         _stage_payload(stage)
         entry=str(plugin/'bin/subagent-pi')
-        env={'PI_AGENTS_HOME':str(home)}
-        node=shutil.which('node')
-        if node: env['PI_AGENTS_NODE']=str(Path(node).resolve())
-        if IS_WINDOWS: env['PYTHONUTF8']='1'
-        server={'command':str(Path(sys.executable).resolve()),'args':[entry,'mcp'],'env':env,
+        server={'command':str(Path(sys.executable).resolve()),'args':[entry,'mcp'],'env':_mcp_env(home),
                 'env_vars':['XDG_RUNTIME_DIR','CODEX_HOME',*PROXY_ENV_KEYS],'tool_timeout_sec':MAX_WAIT_SECONDS + 30}
         portable={'$schema':'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json','mcpServers':{'subagent-pi':{'type':'stdio','command':server['command'] if IS_WINDOWS else './bin/subagent-pi','args':server['args'] if IS_WINDOWS else ['mcp'],'env':server['env']}}}
         atomic_json(stage/'payload/mcp.json',portable)
@@ -83,16 +87,12 @@ def _install_agy(args, home: Path) -> Path:
         _stage_payload(stage)
         payload=stage/'payload'
         entry=str(plugin/'bin/subagent-pi')
-        env={'PI_AGENTS_HOME':str(home)}
-        node=shutil.which('node')
-        if node: env['PI_AGENTS_NODE']=str(Path(node).resolve())
-        if IS_WINDOWS: env['PYTHONUTF8']='1'
         mcp_cfg={
             'mcpServers': {
                 'pi': {
                     'command': str(Path(sys.executable).resolve()),
                     'args': [entry, 'mcp', '--host', 'agy'],
-                    'env': env,
+                    'env': _mcp_env(home),
                     'timeoutSeconds': MAX_WAIT_SECONDS + 30,
                     'tools': {
                         'pi_wait_agent_background': {'background': 'always'}
