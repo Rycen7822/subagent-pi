@@ -324,7 +324,7 @@ class SdkTransport(unittest.TestCase):
         from subagent_pi.worker import managed_command
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); (root/'dist/bundle').mkdir(parents=True)
-            manifest=root/'package.json'; manifest.write_text('{"name":"@earendil-works/pi-coding-agent","version":"0.99.1"}')
+            manifest=root/'package.json'; manifest.write_text('{"name":"@earendil-works/pi-coding-agent","version":"1.7.0"}')
             cli=root/'dist/bundle/cli.js'; cli.write_text('unchanged cli')
             sdk=root/'dist/index.js'; sdk.write_text('unchanged sdk')
             before={p:p.read_bytes() for p in (manifest,cli,sdk)}
@@ -340,14 +340,14 @@ class SdkTransport(unittest.TestCase):
             manifest=root/'package.json'
             cli=root/'dist/bundle/cli.js'; cli.write_text('unchanged cli')
             sdk=root/'dist/index.js'; sdk.write_text('unchanged sdk')
-            for version in ('0.87.0', '0.99.0', None, 'unknown'):
+            for version in ('0.99.1', '1.4.0', '1.6.9', None, 'unknown'):
                 with self.subTest(version=version):
                     manifest.write_text(json.dumps({'name':'@earendil-works/pi-coding-agent','version':version}))
                     with self.assertRaises(AgentError) as error:
                         managed_command([str(cli),'--mode','rpc'])
                     self.assertEqual(error.exception.code,'unsupported_pi_version')
-                    self.assertIn('0.99.1',error.exception.message)
-            for version in ('0.99.1', '0.100.0', '1.0.0'):
+                    self.assertIn('1.7.0',error.exception.message)
+            for version in ('1.7.0', '1.8.0', '2.0.0'):
                 with self.subTest(version=version), patch('shutil.which',return_value='/usr/bin/node'):
                     manifest.write_text(json.dumps({'name':'@earendil-works/pi-coding-agent','version':version}))
                     self.assertEqual(managed_command([str(cli),'--mode','rpc'])[2],str(sdk))

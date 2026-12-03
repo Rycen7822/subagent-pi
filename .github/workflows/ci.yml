@@ -16,16 +16,13 @@ concurrency:
 env:
   PYTHONDONTWRITEBYTECODE: "1"
   PYTHONUTF8: "1"
+  PI_VERSION: "1.7.0"
 
 jobs:
   windows:
-    name: Windows native (Pi ${{ matrix.pi-version }})
+    name: Windows native
     runs-on: windows-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        pi-version: ["0.99.1", "1.4.0"]
     env:
       SUBAGENT_PI_LIVE_PI: "1"
       PYTHONPATH: tests
@@ -40,7 +37,7 @@ jobs:
       - name: Install Pi SDK and test dependencies
         shell: pwsh
         run: |
-          npm.cmd install --global --ignore-scripts "@earendil-works/pi-coding-agent@${{ matrix.pi-version }}"
+          npm.cmd install --global --ignore-scripts "@earendil-works/pi-coding-agent@$env:PI_VERSION"
           python -m pip install -r tests/requirements.txt
       - name: Native subprocess, IPC, lifecycle and notification contracts
         run: python -m unittest test_windows test_package.ShipManifest test_v2 test_parent.ParentNotifications test_transport.LivePiLifecycleTests -v
@@ -78,7 +75,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      PI_VERSION: "0.99.1"
       SUBAGENT_PI_LIVE_PI: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

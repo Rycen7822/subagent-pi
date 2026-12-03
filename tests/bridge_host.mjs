@@ -22,6 +22,12 @@ function findPiDir() {
   try {
     const exe = execSync('command -v pi', { shell: '/bin/bash' }).toString().trim();
     const real = realpathSync(exe);
+    const currentFile = join(dirname(dirname(real)), 'install', 'current-version');
+    if (existsSync(currentFile)) {
+      const ver = readFileSync(currentFile, 'utf8').trim();
+      const managed = join(dirname(dirname(real)), 'install', 'releases', ver, 'node_modules', '@earendil-works', 'pi-coding-agent');
+      if (existsSync(join(managed, 'dist', 'index.d.ts'))) return managed;
+    }
     const parts = real.split('/');
     for (let i = parts.length; i >= 1; i--) {
       const parent = parts.slice(0, i).join('/');

@@ -28,7 +28,7 @@ if (thinkingIndex >= 0) argv.splice(thinkingIndex, 2);
 const args = sdk.parseArgs(argv);
 const supported = new Set(['mode','provider','model','thinking','apiKey','systemPrompt','appendSystemPrompt','session','sessionDir',
   'extensions','skills','noExtensions','noSkills','tools','excludeTools','noTools','noBuiltinTools','promptTemplates',
-  'noPromptTemplates','themes','noThemes','noContextFiles','offline','messages','fileArgs','unknownFlags','diagnostics']);
+  'noPromptTemplates','themes','noThemes','noContextFiles','offline','messages','fileArgs','unknownFlags','resumeFlags','diagnostics']);
 for (const key of Object.keys(args)) {
   if (!supported.has(key)) throw new Error(`Unsupported managed Pi option: ${key}`);
 }

@@ -12,11 +12,11 @@
 - **完整生命周期控制**：异步启动、任务内 steering、后续任务、有界轨迹检查、合作式软中断、空闲自动卸载与按需 daemon 自动退出（关闭最后子代理后或停止工作 5 分钟后自动停掉）与会话恢复。
 - **按宿主自动继承**：在保留 Pi 自身配置的前提下，Codex 继承 `~/.codex`（桥接工具 `codex_mcp`），AGY 继承 `~/.gemini/config` 及已启用全局用户插件（桥接工具 `agy_mcp`）。
 - **独立上下文边界**：受管子代理只读 Pi 全局 `AGENTS.md` 和 scope 目录的 `SUBAGENT-PI.md`，不混入子目录的 `AGENTS.md`/`CLAUDE.md`。
-- **零构建依赖**：基于 Python 3.11+ 标准库、Node.js 22.19+ 和原版 Pi ≥0.99.1 公开 SDK，支持 **Linux / WSL2 / Windows 原生**（暂不支持 macOS）。
+- **零构建依赖**：基于 Python 3.11+ 标准库、Node.js 22.19+ 和原版 Pi ≥1.7.0 公开 SDK，支持 **Linux / WSL2 / Windows 原生**（暂不支持 macOS）。
 
 ## 快速安装
 
-先确认本机已有 Python 3.11+、Node.js 22.19+ 和 Pi ≥0.99.1（以及对应宿主 Codex 或 Antigravity）。
+先确认本机已有 Python 3.11+、Node.js 22.19+ 和 Pi ≥1.7.0（以及对应宿主 Codex 或 Antigravity）。
 
 ### Codex（Linux / WSL2）
 

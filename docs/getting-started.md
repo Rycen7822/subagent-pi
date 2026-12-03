@@ -3,7 +3,7 @@
 ## 环境
 
 - **系统**：Linux / WSL2 或 Windows 原生（不支持 macOS）。状态目录需放在本地文件系统（WSL 用 Linux 文件系统，Windows 用 NTFS），不要放在网络文件系统上。
-- **依赖**：Python 3.11+、Node.js 22.19+、已配置好模型认证的官方 Pi ≥0.99.1，以及 Codex CLI 或 Antigravity (AGY)。
+- **依赖**：Python 3.11+、Node.js 22.19+、已配置好模型认证的官方 Pi ≥1.7.0，以及 Codex CLI 或 Antigravity (AGY)。
 
 ```bash
 python3 --version

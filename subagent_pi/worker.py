@@ -265,6 +265,8 @@ def check_surface(report):
         raise AgentError('tool_surface_unapplied',
             f"Managed Pi did not apply the profile's built-in tool surface (applied={report.get('builtins','')} expected={report.get('expected','')})")
 
+MIN_PI_VERSION = (1, 7, 0)
+
 def managed_command(argv):
     """Locate the SDK beside the chosen Pi executable; never edit that install.
 
@@ -274,6 +276,12 @@ def managed_command(argv):
     import shutil
     executable = Path(argv[0]).resolve()
     roots=list(executable.parents)[:5]
+    current_file = executable.parent.parent/'install/current-version'
+    if current_file.is_file():
+        try: current_ver = current_file.read_text(encoding='utf-8').strip()
+        except OSError: current_ver = ''
+        if current_ver and re.fullmatch(r'[0-9A-Za-z._+-]+', current_ver) and current_ver not in {'.', '..'}:
+            roots.insert(0, executable.parent.parent/'install/releases'/current_ver/'node_modules/@earendil-works/pi-coding-agent')
     if IS_WINDOWS:
         from .executables import argv as executable_argv
         resolved=executable_argv(str(executable))
@@ -288,8 +296,9 @@ def managed_command(argv):
         if package.get('name') != '@earendil-works/pi-coding-agent': continue
         version = package.get('version')
         match = re.fullmatch(r'([0-9]+)\.([0-9]+)\.([0-9]+)(?:\+[0-9A-Za-z.-]+)?', version) if isinstance(version, str) else None
-        if not match or tuple(map(int, match.groups())) < (0, 99, 1):
-            raise AgentError('unsupported_pi_version', f'Pi >=0.99.1 is required; found SDK version {version!r}')
+        if not match or tuple(map(int, match.groups())) < MIN_PI_VERSION:
+            min_ver = '.'.join(map(str, MIN_PI_VERSION))
+            raise AgentError('unsupported_pi_version', f'Pi >={min_ver} is required; found SDK version {version!r}')
         sdk = directory/'dist/index.js'
         node = shutil.which('node')
         if not sdk.is_file() or not node:

@@ -9,7 +9,7 @@ Human / Script ------> CLI ----------------+                 |
                                                              +-> SQLite (WAL) + session / result files
 ```
 
-运行时基于 Python 3.11+ 与 Node.js 标准库，直接加载用户已安装的 Pi ≥0.99.1 公开 SDK，不引入额外构建依赖。MCP 适配器实现 stdio 工具子集：`initialize`、`ping`、`tools/list`、`tools/call` 与 `notifications/cancelled`，支持协商协议版本 `2025-06-18`、`2025-03-26`、`2024-11-05`。
+运行时基于 Python 3.11+ 与 Node.js 标准库，直接加载用户已安装的 Pi ≥1.7.0 公开 SDK，不引入额外构建依赖。MCP 适配器实现 stdio 工具子集：`initialize`、`ping`、`tools/list`、`tools/call` 与 `notifications/cancelled`，支持协商协议版本 `2025-06-18`、`2025-03-26`、`2024-11-05`。
 
 ## 核心模块
 

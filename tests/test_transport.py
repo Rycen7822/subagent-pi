@@ -551,7 +551,7 @@ class TransportTests(McpHarness, unittest.IsolatedAsyncioTestCase):
     async def test_mcp_spawn_rejects_unsupported_pi_before_launch(self):
         old_pi=self.root/'old-pi'
         (old_pi/'dist/bundle').mkdir(parents=True)
-        (old_pi/'package.json').write_text(json.dumps({'name':'@earendil-works/pi-coding-agent','version':'0.99.0'}))
+        (old_pi/'package.json').write_text(json.dumps({'name':'@earendil-works/pi-coding-agent','version':'1.6.9'}))
         (old_pi/'dist/index.js').write_text('throw new Error("old SDK must not run");')
         marker=self.root/'old-pi-ran'
         cli=old_pi/'dist/bundle/cli'
@@ -564,8 +564,8 @@ class TransportTests(McpHarness, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(response['result']['isError'])
         error=self.unpack(response)['error']
         self.assertEqual(error['code'],'unsupported_pi_version')
-        self.assertIn('0.99.1',error['message'])
-        self.assertIn('0.99.0',error['message'])
+        self.assertIn('1.7.0',error['message'])
+        self.assertIn('1.6.9',error['message'])
         self.assertFalse(marker.exists())
 
     async def test_mcp_protocol_errors_and_ping(self):
@@ -687,7 +687,7 @@ class LivePiLifecycleTests(McpHarness, unittest.IsolatedAsyncioTestCase):
     made; Pi, its agent dir and HOME are all isolated under the test root.
     SUBAGENT_PI_LIVE_PI_BIN selects an isolated Pi install (default: PATH).
 
-    Uses the plugin-owned SDK child against an unmodified Pi >=0.99.1 installation.
+    Uses the plugin-owned SDK child against an unmodified Pi >=1.7.0 installation.
     """
     BIN=os.environ.get('SUBAGENT_PI_LIVE_PI_BIN','pi')
     BEFORE_SETTLE='PI_MOCK_BEFORE_SETTLE'
@@ -701,14 +701,6 @@ class LivePiLifecycleTests(McpHarness, unittest.IsolatedAsyncioTestCase):
         self.pi_home=self.root/'userhome'; self.pi_home.mkdir()
         self.pi_agent=self.root/'agent'; self.pi_agent.mkdir()
         settings={'compaction':{'enabled':False},'retry':{'enabled':False}}
-        if sys.platform=='win32':
-            standard=[Path(os.environ[key])/'Git/bin/bash.exe' for key in ('PROGRAMFILES','PROGRAMFILES(X86)') if os.environ.get(key)]
-            git=shutil.which('git')
-            # Old SDKs require explicit settings for nonstandard Git installs.
-            # Keep that host setup inside this fixture's isolated Pi directory.
-            if not any(path.is_file() for path in standard) and git:
-                bash=Path(git).parent.parent/'bin/bash.exe'
-                if bash.is_file(): settings['shellPath']=str(bash)
         (self.pi_agent/'settings.json').write_text(json.dumps(settings))
         self.enterContext(mock.patch.dict(os.environ, {
             'HOME':str(self.pi_home), 'PI_CODING_AGENT_DIR':str(self.pi_agent)}))

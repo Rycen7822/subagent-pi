@@ -31,7 +31,7 @@ agy plugin validate .
 SUBAGENT_PI_LIVE_PI=1 python3 -m unittest discover -s tests -v
 ```
 
-兼容基线为官方 Pi ≥0.99.1（可用 `SUBAGENT_PI_LIVE_PI_BIN` 指定另一份安装）。测试隔离 `HOME`、`PI_CODING_AGENT_DIR`、工作区与 daemon，使用离线 mock provider（禁用真实网络请求），覆盖真实 Pi SDK 生命周期、原生 steering、扩展输入、UI 确认与 builtin 工具面回读。
+兼容基线为官方 Pi ≥1.7.0（可用 `SUBAGENT_PI_LIVE_PI_BIN` 指定另一份安装）。测试隔离 `HOME`、`PI_CODING_AGENT_DIR`、工作区与 daemon，使用离线 mock provider（禁用真实网络请求），覆盖真实 Pi SDK 生命周期、原生 steering、扩展输入、UI 确认与 builtin 工具面回读。
 
 ## 打包校验
 
@@ -46,8 +46,8 @@ python3 -m zipfile -t .work/package/subagent-pi.zip
 ## CI 矩阵
 
 - **Python core**（Ubuntu 24.04，Python 3.11 / 3.14）：`validate_package.py` 与默认离线套件。
-- **Pi bridge & package**（Ubuntu 24.04，Python 3.11，Node 22.19.0，Pi 0.99.1）：`npm run typecheck`、完整 `SUBAGENT_PI_LIVE_PI=1` 套件、`test_bridge_host` 与 ZIP 打包检查。
-- **Windows native**（Windows，Python 3.11，Node 22.19.0，Pi 0.99.1 / 1.4.0）：`test_windows`、`ShipManifest`、`test_v2`、`ParentNotifications`、`LivePiLifecycleTests` 与打包校验。
+- **Pi bridge & package**（Ubuntu 24.04，Python 3.11，Node 22.19.0，Pi 1.7.0）：`npm run typecheck`、完整 `SUBAGENT_PI_LIVE_PI=1` 套件、`test_bridge_host` 与 ZIP 打包检查。
+- **Windows native**（Windows，Python 3.11，Node 22.19.0，Pi 1.7.0）：`test_windows`、`ShipManifest`、`test_v2`、`ParentNotifications`、`LivePiLifecycleTests` 与打包校验。
 
 ## 可选本地联调（需显式开启）
 
