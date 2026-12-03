@@ -11,11 +11,13 @@ CLI 与 MCP 共用同一套 Runtime、schema 和 SQLite 账本。
 subagent-pi [--home DIRECTORY] COMMAND
 subagent-pi --version
 subagent-pi doctor [--inheritance]
+subagent-pi models [--cwd DIR] [--agent-dir DIR]
 subagent-pi schemas [--host codex|agy]
 subagent-pi call OP --json JSON_OR_DASH
 ```
 
 - `--home` 位于子命令之前，等价于环境变量 `PI_AGENTS_HOME`。
+- `models` 读取 Pi 的全局 `settings.json`（及项目 `.pi/settings.json` 覆盖）并输出 `enabledModels` 与默认模型配置，不启动 daemon。
 - `schemas` 打印当前 CLI 对应宿主的日常 MCP 工具定义（`codex` 9 个，`agy` 10 个）。
 - `call OP --json -` 从 stdin 读取原始操作 JSON，适合脚本调用。
 - 写操作的 `--request-id` 省略时会自动生成并回显；需要可靠重试的脚本应从首次调用起显式固定同一个 key（详见 [recovery.md](recovery.md)）。

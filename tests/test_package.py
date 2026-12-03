@@ -351,3 +351,24 @@ class SdkTransport(unittest.TestCase):
                 with self.subTest(version=version), patch('shutil.which',return_value='/usr/bin/node'):
                     manifest.write_text(json.dumps({'name':'@earendil-works/pi-coding-agent','version':version}))
                     self.assertEqual(managed_command([str(cli),'--mode','rpc'])[2],str(sdk))
+
+    def test_cli_models_reads_pi_enabled_models_with_project_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            agent_dir=root/'agent'; agent_dir.mkdir()
+            project=root/'proj'; (project/'.pi').mkdir(parents=True)
+            (agent_dir/'settings.json').write_text(json.dumps({
+                'defaultProvider':'openai','defaultModel':'gpt-6.2-mini','defaultThinkingLevel':'high',
+                'enabledModels':['openai/gpt-6.2-*','kimi-coding/*']}))
+            env={**os.environ,'PI_CODING_AGENT_DIR':str(agent_dir)}
+            def run_models():
+                out=subprocess.run([sys.executable,str(ROOT/'bin/subagent-pi'),'models','--cwd',str(project)],
+                                   capture_output=True,text=True,env=env)
+                self.assertEqual(out.returncode,0,out.stderr)
+                return json.loads(out.stdout)
+            data=run_models()
+            self.assertEqual(data['enabled_models'],['openai/gpt-6.2-*','kimi-coding/*'])
+            self.assertEqual((data['default_provider'],data['default_model'],data['default_thinking']),
+                             ('openai','gpt-6.2-mini','high'))
+            (project/'.pi/settings.json').write_text(json.dumps({'enabledModels':['anthropic/claude-*']}))
+            self.assertEqual(run_models()['enabled_models'],['anthropic/claude-*'])

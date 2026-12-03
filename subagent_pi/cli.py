@@ -57,6 +57,9 @@ def parser():
             q.add_argument('ui_request_id'); q.add_argument('--answer',required=True,help='Text, or JSON true/false for confirmation')
     d=sub.add_parser('doctor',help='Diagnostics; add --inheritance for source/skill/server names only')
     d.add_argument('--inheritance',action='store_true',help='Include host inheritance diagnostics (names only, no values)')
+    md=sub.add_parser('models',help="List enabledModels from Pi's settings.json")
+    md.add_argument('--cwd',help='Project directory to check .pi/settings.json (defaults to cwd)')
+    md.add_argument('--agent-dir',help='Pi agent directory (defaults to PI_CODING_AGENT_DIR or ~/.pi/agent)')
     g=sub.add_parser('guide'); g.add_argument('topic',nargs='?',default='getting-started'); g.add_argument('--section'); g.add_argument('--offset',type=int,default=0); g.add_argument('--max-bytes',type=int,default=4096)
     sc=sub.add_parser('schemas',help='Print the exact MCP tool definitions')
     sc.add_argument('--host',choices=['codex','agy'],default='codex',help='Host tool catalog to print')
@@ -113,6 +116,25 @@ def guide(args):
     fragment=data[offset:offset+limit].decode('utf-8','ignore'); following=offset+len(fragment.encode())
     return {'topic':args.topic,'section':args.section,'text':fragment,'next_offset':following,'has_more':following<len(data),'version':__version__}
 
+def pi_models(args):
+    agent_dir=Path(args.agent_dir or os.environ.get('PI_CODING_AGENT_DIR') or (Path.home()/'.pi'/'agent')).expanduser().resolve()
+    cwd=Path(args.cwd or os.getcwd()).expanduser().resolve()
+    merged={}; sources=[]
+    for path in dict.fromkeys((agent_dir/'settings.json',cwd/'.pi'/'settings.json')):
+        if not path.is_file(): continue
+        try: data=json.loads(path.read_text(encoding='utf-8'))
+        except (OSError,ValueError) as exc: raise AgentError('invalid_settings',f'Cannot read Pi settings {path}: {exc}')
+        if not isinstance(data,dict): raise AgentError('invalid_settings',f'Pi settings must be a JSON object: {path}')
+        sources.append(str(path)); merged.update(data)
+    enabled=merged.get('enabledModels')
+    if enabled is None: enabled=[]
+    elif not isinstance(enabled,list) or any(not isinstance(item,str) for item in enabled):
+        raise AgentError('invalid_settings','Pi settings enabledModels must be a list of strings')
+    return {'enabled_models':enabled,'sources':sources,
+            **{dst:merged[src] for src,dst in (('defaultProvider','default_provider'),
+               ('defaultModel','default_model'),('defaultThinkingLevel','default_thinking'))
+               if isinstance(merged.get(src),str)}}
+
 async def execute(args):
     home=(args.home.expanduser().resolve() if args.home else state_home())
     cmd=args.command
@@ -136,6 +158,7 @@ async def execute(args):
                 home,explicit_host=args.host_source,codex_home=args.codex_home,agy_home=args.agy_home))
         return await request(home,'scope_list',{})
     if cmd=='doctor': return await request(home,'doctor',{'inheritance':getattr(args,'inheritance',False)})
+    if cmd=='models': return pi_models(args)
     if cmd=='guide': return guide(args)
     if cmd=='schemas':
         from .schema import tools_for_host
