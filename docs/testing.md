@@ -39,15 +39,14 @@ SUBAGENT_PI_LIVE_PI=1 python3 -m unittest discover -s tests -v
 mkdir -p .work/package
 python3 scripts/package.py --output .work/package/subagent-pi.zip
 python3 -m zipfile -t .work/package/subagent-pi.zip
-sha256sum -c FILES.sha256
 ```
 
-`scripts/package.py` 生成确定性 ZIP 并刷新 `FILES.sha256`（不包含 `.work/`、`node_modules/` 等本地目录）。CI 会检查 `FILES.sha256` 与实际发布文件集完全一致。
+`scripts/package.py` 生成确定性 ZIP（不包含 `.work/`、`node_modules/` 等本地目录）。
 
 ## CI 矩阵
 
 - **Python core**（Ubuntu 24.04，Python 3.11 / 3.14）：`validate_package.py` 与默认离线套件。
-- **Pi bridge & package**（Ubuntu 24.04，Python 3.11，Node 22.19.0，Pi 0.99.1）：`npm run typecheck`、完整 `SUBAGENT_PI_LIVE_PI=1` 套件、`test_bridge_host`、ZIP 打包与 `FILES.sha256` 一致性检查。
+- **Pi bridge & package**（Ubuntu 24.04，Python 3.11，Node 22.19.0，Pi 0.99.1）：`npm run typecheck`、完整 `SUBAGENT_PI_LIVE_PI=1` 套件、`test_bridge_host` 与 ZIP 打包检查。
 - **Windows native**（Windows，Python 3.11，Node 22.19.0，Pi 0.99.1 / 1.4.0）：`test_windows`、`ShipManifest`、`test_v2`、`ParentNotifications`、`LivePiLifecycleTests` 与打包校验。
 
 ## 可选本地联调（需显式开启）

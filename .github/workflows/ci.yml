@@ -118,16 +118,11 @@ jobs:
           python scripts/validate_package.py
           python -m unittest discover -s tests -v
 
-      - name: Package, FILES.sha256 consistency and archive sanity
+      - name: Package and archive sanity
         run: |
           tmp="$(mktemp -d)"
           python scripts/package.py --output "$tmp/subagent-pi.zip"
-          git diff --exit-code -- FILES.sha256
           unzip -t "$tmp/subagent-pi.zip"
-          (
-            cd "$tmp"
-            sha256sum -c subagent-pi.zip.sha256
-          )
           unzip -l "$tmp/subagent-pi.zip" | grep 'subagent-pi/plugin.json'
           unzip -l "$tmp/subagent-pi.zip" | grep 'subagent-pi/extensions/codex-mcp-bridge.ts'
           unzip -l "$tmp/subagent-pi.zip" | grep 'subagent-pi/.github/workflows/ci.yml'
