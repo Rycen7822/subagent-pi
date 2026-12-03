@@ -1,4 +1,4 @@
-# Copy to ~/.local/state/subagent-pi/config.toml, or $PI_AGENTS_HOME/config.toml.
+# Copy to ~/.subagent-pi/config.toml (Linux), or $PI_AGENTS_HOME/config.toml.
 # Restart the daemon after changing configuration. Never store secrets in a repository.
 # pi_command = ["/absolute/path/to/pi"]
 max_resident_agents = 4

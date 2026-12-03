@@ -2,7 +2,7 @@
 
 ## 配置文件
 
-默认路径：`~/.local/state/subagent-pi/config.toml`（可通过 `PI_AGENTS_HOME` 或 `XDG_STATE_HOME` 调整）。完整样例见 `examples/config.toml`。
+默认路径：Linux 下为 `~/.subagent-pi/config.toml`（Windows 下为 `~/.local/state/subagent-pi/config.toml`，均可通过 `PI_AGENTS_HOME` 调整）。完整样例见 `examples/config.toml`。
 
 daemon 启动时加载配置；修改后先收尾并关闭驻留 agent 再重启 daemon。已有 agent 保留各自创建时的启动参数，但每次重新 boot 会重读 `profile.env` 和宿主继承文件。
 

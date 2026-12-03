@@ -13,7 +13,7 @@ subagent-pi scope list
 
 ## 找不到 Pi
 
-安装时传 `--pi "$(command -v pi)"`，或在 `~/.local/state/subagent-pi/config.toml` 中设置绝对路径 `pi_command`。daemon 的 `PATH` 来自启动它的宿主（nvm 等环境下常与交互终端不同），修改配置后需重启 daemon。
+安装时传 `--pi "$(command -v pi)"`，或在 `~/.subagent-pi/config.toml`（Windows 为 `~/.local/state/subagent-pi/config.toml`）中设置绝对路径 `pi_command`。daemon 的 `PATH` 来自启动它的宿主（nvm 等环境下常与交互终端不同），修改配置后需重启 daemon。
 
 ## 自定义模型或扩展不可用
 

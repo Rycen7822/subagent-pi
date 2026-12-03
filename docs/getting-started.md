@@ -27,7 +27,7 @@ export PATH="$HOME/.local/bin:$PATH"
 - Codex 插件目录：`~/.local/share/subagent-pi-marketplace/plugins/subagent-pi`
 - 本地 marketplace 清单：`~/.local/share/subagent-pi-marketplace/.agents/plugins/marketplace.json`
 - CLI 链接：`~/.local/bin/subagent-pi`
-- 状态目录：`~/.local/state/subagent-pi`
+- 状态目录：`~/.subagent-pi`（Windows 为 `~/.local/state/subagent-pi`）
 
 `--register` 仅执行 `codex plugin marketplace add`。随后在 Codex 中打开 `/plugins`，从 **Subagent Pi Local** 安装 **Subagent Pi**（或运行 `codex plugin add subagent-pi@subagent-pi-local`），再开启新会话。
 
@@ -35,7 +35,7 @@ Codex 安装使用原生 `.codex-plugin/plugin.json` / `.mcp.json`，固定 Pyth
 
 ## Antigravity (AGY) 安装
 
-AGY 默认与 Codex 和 CLI 共用同一状态目录（`~/.local/state/subagent-pi`），按 scope 各自隔离宿主来源。
+AGY 默认与 Codex 和 CLI 共用同一状态目录（Linux 为 `~/.subagent-pi`），按 scope 各自隔离宿主来源。
 
 **方式 1：使用安装脚本（推荐，固定解释器路径并安装 CLI）**
 

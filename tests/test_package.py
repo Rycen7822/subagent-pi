@@ -372,3 +372,14 @@ class SdkTransport(unittest.TestCase):
                              ('openai','gpt-6.2-mini','high'))
             (project/'.pi/settings.json').write_text(json.dumps({'enabledModels':['anthropic/claude-*']}))
             self.assertEqual(run_models()['enabled_models'],['anthropic/claude-*'])
+
+    def test_linux_state_home_defaults_to_dot_subagent_pi(self):
+        from subagent_pi.common import state_home
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home=Path(tmp)
+            env={k:v for k,v in os.environ.items() if k not in ('PI_AGENTS_HOME','XDG_STATE_HOME')}
+            with patch.dict(os.environ,env,clear=True), patch.object(Path,'home',return_value=fake_home), patch('subagent_pi.common.IS_WINDOWS',False):
+                self.assertEqual(state_home(),(fake_home/'.subagent-pi').resolve())
+                override=fake_home/'custom-home'
+                with patch.dict(os.environ,{'PI_AGENTS_HOME':str(override)}):
+                    self.assertEqual(state_home(),override.resolve())
