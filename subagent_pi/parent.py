@@ -66,10 +66,23 @@ def status(store,sid,compact=False):
 
 
 class ParentNotifications:
-    def __init__(self, store, spawn_task, worker_for):
+    def __init__(self, store, spawn_task, worker_for, on_settled=None):
         self.store, self.spawn_task, self.worker_for = store, spawn_task, worker_for
+        self.on_settled = on_settled
         self.waits, self.deliveries = {}, {}
         self.closing = False
+
+    def has_pending_work(self):
+        if self.deliveries or self.waits:
+            return True
+        if self.closing:
+            return False
+        return bool(self.store.one(
+            "SELECT 1 FROM parent_notifications n JOIN scopes s ON s.id=n.scope "
+            "WHERE s.parent IS NOT NULL AND ("
+            "n.state IN ('pending','sending','recalling') OR "
+            "(n.state='queued' AND n.handled=1)) LIMIT 1"
+        ))
 
     def reserve_delivery(self, op, params, source):
         """Only the bound parent, or an unbound CLI, can consume delivery."""
@@ -181,7 +194,10 @@ class ParentNotifications:
                 self.deliveries[key]=task
                 def finished(_,key=key):
                     self.deliveries.pop(key,None)
-                    if not self.closing: self.schedule()
+                    if not self.closing:
+                        self.schedule()
+                        if not self.deliveries and self.on_settled:
+                            self.on_settled()
                 task.add_done_callback(finished)
                 if len(self.deliveries)>=4: break
 

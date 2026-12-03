@@ -108,6 +108,6 @@ subagent-pi daemon start | status | stop [--force] | run
 subagent-pi guide [TOPIC] [--section SECTION] [--offset N] [--max-bytes N]
 ```
 
-- 普通 MCP/CLI 会按需拉起 daemon；`daemon run` 用于前台运行或服务托管。
+- 普通 MCP/CLI 会按需拉起 daemon；关闭最后一个子代理或所有子代理停止工作满 5 分钟（`daemon_idle_timeout_seconds`）后 daemon 会自动退出；`daemon run` 用于前台运行或服务托管。
 - `daemon stop --force` 会中断当前状态目录下所有 scope 的驻留子代理。
 - `guide` 读取当前安装目录内的文档（默认 4 KiB，最大 16 KiB，支持 `--section` 按标题截取）。升级流程见 [升级与移除](getting-started.md#升级与移除)。

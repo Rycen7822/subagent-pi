@@ -38,7 +38,8 @@
 - **容量与写互斥**：
   - 默认每 daemon 最多 4 个 resident agent、每 scope 最多 16 个历史 agent。驻留满额时，自动卸载最久未活动的已结算空闲 agent（保留会话）；无可卸载对象才报 `capacity_exceeded`。
   - 同一或嵌套 `cwd` 跨 scope 仅允许一个受管 writer；已结算且无待答问题的冲突 writer 会自动卸载，活跃或未核验的 writer 阻止准入。
-  - 空闲 resident 默认 1800 秒后自动卸载（读取与遥测不续期，空闲消息会续期）。
+  - 空闲 resident 默认 300 秒（5 分钟）后自动卸载（读取与遥测不续期，空闲消息会续期）；当所有子代理停止工作满 `daemon_idle_timeout_seconds`（默认 300 秒）且无活跃等待或待投递通知时，daemon 自动退出，持久会话与结果保留在磁盘上，后续调用按需重新拉起。
+  - 显式 `close` 关闭最后一个驻留子代理后（待投递通知结清时），daemon 也会自动退出。
 
 ## Scope 与 worktree
 

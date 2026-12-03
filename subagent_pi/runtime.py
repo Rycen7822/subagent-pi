@@ -56,9 +56,37 @@ class Runtime:
         self.views = views.ReadViews(self.store, self.workers.get, self.changed, self.config['max_wait_seconds'])
         self.shutdown_requested = asyncio.Event()
         self.closing = False
+        self.daemon_idle_since = time.monotonic()
+        self.close_stop_pending = False
+        self.has_active_clients = lambda: False
+        self.on_shutdown_requested = None
         self.background = set()
-        self.parent_notifications = parent.ParentNotifications(self.store,self.spawn_task,self.workers.get)
+        self.parent_notifications = parent.ParentNotifications(
+            self.store, self.spawn_task, self.workers.get, self.maybe_auto_stop)
         self._reconcile()
+
+    def has_live_workers(self):
+        return any(not w.closed for w in self.workers.values())
+
+    def request_shutdown(self):
+        if self.on_shutdown_requested is not None:
+            self.on_shutdown_requested()
+        else:
+            self.shutdown_requested.set()
+
+    def _can_auto_stop(self, clients_busy=None, allow_live=False):
+        if self.closing or self.shutdown_requested.is_set():
+            return False
+        busy = self.has_active_clients() if clients_busy is None else bool(clients_busy)
+        if busy or self.admission.locked() or (not allow_live and self.has_live_workers()):
+            return False
+        return not self.parent_notifications.has_pending_work()
+
+    def maybe_auto_stop(self, clients_busy=None):
+        if self.close_stop_pending and self._can_auto_stop(clients_busy):
+            self.request_shutdown()
+            return True
+        return False
 
     def spawn_task(self,coro):
         t = asyncio.create_task(coro)
@@ -131,6 +159,7 @@ class Runtime:
 
     async def _boot_worker(self, a):
         """Own the generation and ledger transitions; worker owns process pipes."""
+        self.close_stop_pending = False
         aid=a['id']
         await self.ensure_capacity()
         spec=json.loads(a['launch'])
@@ -204,6 +233,7 @@ class Runtime:
                 spec['resolved_model']={'id':resolved_model['id'],'provider':resolved_model.get('provider')}
                 self.store.agent_update(aid,launch=dumps(spec))
             w.idle_since=time.monotonic()
+            self.daemon_idle_since=w.idle_since
             self.store.agent_update(aid,state='idle',cleanup='not_checked')
             self.event(w,'worker_ready',{'pi_session_id':state.get('sessionId'),'model':bounded(state.get('model'),1000)})
             return w
@@ -449,6 +479,7 @@ class Runtime:
         w.ui.clear()
         w.active_tools.clear()
         w.idle_since = time.monotonic()
+        self.daemon_idle_since = w.idle_since
         w.stopping = False
         w.cancelled_run = False
         self.store.agent_update(w.agent['id'], state='idle', current_run=None,
@@ -471,6 +502,7 @@ class Runtime:
     async def start_run(self,w,rid):
         r=self.store.run(w.agent['scope'],rid)
         if r['state'] not in {'queued','starting'}: return
+        self.close_stop_pending = False
         w.run_id=rid; w.last_text=''; w.error=None; w.usage={}; w.stopping=False; w.ui.clear(); w.active_tools.clear()
         w.last_progress=time.monotonic(); w.idle_since=None; w.cancelled_run=False
         w.idle_timeout_seconds=r['idle_timeout_seconds'] or self.config['default_idle_timeout_seconds']
@@ -516,8 +548,10 @@ class Runtime:
         async with self.agent_locks[w.agent['id']]:
             a=self.store.one('SELECT * FROM agents WHERE id=?',(w.agent['id'],))
             if not a or a['generation']!=w.generation or w.closed: return
+            was_active=w.idle_since is None
             self.cancel_queued(a['id'],'Worker stopped after unowned activity; queued task was not retried')
             cleanup=await self.terminate_worker(w)
+            if was_active: self.daemon_idle_since=time.monotonic()
             self.store.agent_update(a['id'],state='dormant',current_run=None,cleanup=cleanup)
             self.event(w,'worker_stopped',{'reason':'unowned_run','cleanup':cleanup})
             self.notify()
@@ -529,11 +563,13 @@ class Runtime:
             # writes cleanup to the ledger, so validate ownership before it too.
             if (self.workers.get(w.agent['id']) is not w or not a or a['generation']!=w.generation
                     or w.stopping or w.closed): return
+            was_active=w.idle_since is None
             w.stopping=True
             self.cancel_queued(w.agent['id'],'Worker protocol failed; queued task was not retried')
             if w.run_id:
                 self.store.finish(w.run_id,'failed',w.last_text,error,w.usage); w.run_id=None
             await self.terminate_worker(w)
+            if was_active: self.daemon_idle_since=time.monotonic()
             self.store.agent_update(w.agent['id'],state='crashed',current_run=None)
             self.notify()
 
@@ -541,6 +577,7 @@ class Runtime:
         async with self.agent_locks[w.agent['id']]:
             a=self.store.one('SELECT * FROM agents WHERE id=?',(w.agent['id'],))
             if not a or a['generation']!=w.generation: return
+            if w.idle_since is None: self.daemon_idle_since=time.monotonic()
             if w.run_id:
                 self.store.finish(w.run_id,'interrupted' if w.stopping else 'crashed',w.last_text,
                     w.error or f'Pi guard exited with code {code}; inspect partial changes',w.usage)
@@ -557,6 +594,7 @@ class Runtime:
 
     async def interrupt(self,a,terminal='interrupted',reason='Explicit interruption; filesystem effects may be partial'):
         w=self.require_worker(a)
+        was_active=w.idle_since is None
         w.stopping=True
         self.store.agent_update(a['id'],state='stopping')
         self.cancel_queued(a['id'],'Cancelled because the active agent was stopped')
@@ -567,6 +605,7 @@ class Runtime:
             self.store.finish(w.run_id,terminal,w.last_text,reason,w.usage)
             self.event(w,'run_terminal',{'state':terminal})
         w.run_id=None; w.ui.clear(); w.active_tools.clear()
+        if was_active: self.daemon_idle_since=time.monotonic()
         self.store.agent_update(a['id'],state='dormant',current_run=None,cleanup=cleanup)
         self.notify()
         return {'agent_id':a['id'],'state':'dormant','cleanup':cleanup,'process_retained':False}
@@ -621,11 +660,14 @@ class Runtime:
                 self.store.execute('INSERT INTO scopes(id,cwd,label,created) VALUES(?,?,?,?)',(sid,cwd,text(p.get('label','Codex Pi delegation'),'label',160),now()))
             parent.bind(self.store,sid,source)
             self.bindings.bind_scope_source(sid,p,source)
+            if not self.has_live_workers():
+                self.daemon_idle_since=time.monotonic()
+                self.close_stop_pending=False
             return {'scope':sid,'cwd':cwd, 'outstanding':self.views.outstanding(sid),'parent_notifications':parent.status(self.store,sid)}
         if op=='shutdown':
-            if not p.get('force') and any(not w.closed for w in self.workers.values()):
+            if not p.get('force') and self.has_live_workers():
                 raise AgentError('agents_present','Close resident agents first or use daemon stop --force')
-            self.shutdown_requested.set(); return {'shutdown':'requested'}
+            self.request_shutdown(); return {'shutdown':'requested'}
         if op=='doctor':
             report={'version':__version__,'platform':sys.platform,'python':sys.version.split()[0],
                     'pi_executable':shutil.which(self.config['pi_command'][0]),'profiles':list(self.config['profiles']),
@@ -643,6 +685,8 @@ class Runtime:
                 previous=self.store.request_begin(sid,key,op,p)
                 if previous is not None:
                     if 'error' in previous: raise AgentError(**previous['error'])
+                    if op=='close' and not self.has_live_workers():
+                        self.close_stop_pending=True
                     return {**previous,'replayed':True}
                 try: result=await self.mutate(op,p)
                 except AgentError as e:
@@ -723,6 +767,9 @@ class Runtime:
             cleanup=(await self.interrupt(a))['cleanup']
         else: cleanup=await reap_orphan(self.home/'agents'/aid,a)
         self.store.agent_update(aid,state='closed' if cleanup=='verified' else 'orphaned',current_run=None,cleanup=cleanup)
+        self.daemon_idle_since=time.monotonic()
+        if not self.has_live_workers():
+            self.close_stop_pending=True
         self.notify()
         return {'agent_id':aid,'state':'closed' if cleanup=='verified' else 'orphaned','cleanup':cleanup,'session_retained':True}
 
@@ -785,6 +832,7 @@ class Runtime:
             verdict=await w.rpc('store_message',message=msg)
             if verdict.get('stored') is not True: raise AgentError('message_uncertain','Message persistence was not confirmed')
             w.idle_since=time.monotonic()
+            self.daemon_idle_since=w.idle_since
             self.event(w,'message_stored',{'message':msg})
             return {'agent_id':aid,'name':a['name'],'run_id':None,'delivery':'stored'}
         rid=self.add_run(a,msg); await self.start_run(w,rid)
@@ -827,16 +875,36 @@ class Runtime:
             await asyncio.sleep(.5)
             await self.check_idle()
 
-    async def park_expired(self):
+    async def park_expired(self, threshold=None, reason='resident_idle'):
+        limit = self.config['resident_idle_timeout_seconds'] if threshold is None else threshold
         for _,aid,w,a in self.evictable():
             stamp=w.idle_since
-            if stamp is None or time.monotonic()-stamp<self.config['resident_idle_timeout_seconds']: continue
+            if stamp is None or time.monotonic()-stamp<limit: continue
             async with self.agent_locks[aid]:
                 if w.idle_since!=stamp or not any(c[2] is w for c in self.evictable()): continue
-                if time.monotonic()-stamp<self.config['resident_idle_timeout_seconds']: continue
+                if time.monotonic()-stamp<limit: continue
                 cleanup=(await self.interrupt(self.store.agent(a['scope'],aid)))['cleanup']
-                self.event(w,'evicted',{'reason':'resident_idle','cleanup':cleanup})
+                self.event(w,'evicted',{'reason':reason,'cleanup':cleanup})
                 if cleanup!='verified': self.store.agent_update(aid,state='orphaned',cleanup=cleanup)
+
+    async def check_daemon_idle(self):
+        if self.close_stop_pending:
+            self.maybe_auto_stop()
+            return
+        if not self._can_auto_stop(allow_live=True):
+            return
+        live = [w for w in self.workers.values() if not w.closed]
+        evictable_workers = {c[2] for c in self.evictable()}
+        if any(w not in evictable_workers or w.idle_since is None for w in live):
+            return
+        idle_since = max([self.daemon_idle_since, *(w.idle_since for w in live)])
+        limit = self.config['daemon_idle_timeout_seconds']
+        if time.monotonic() - idle_since < limit:
+            return
+        if live:
+            await self.park_expired(threshold=limit, reason='daemon_idle')
+        if self._can_auto_stop() and time.monotonic() - self.daemon_idle_since >= limit:
+            self.request_shutdown()
 
     async def check_idle(self):
         await self.park_expired()
@@ -854,6 +922,7 @@ class Runtime:
                     await self.interrupt(self.store.agent(w.agent['scope'],w.agent['id']),terminal='timed_out',
                         reason=f'No model output or thinking progress for {w.idle_timeout_seconds}s outside tool execution/parent input; filesystem effects may be partial')
                 except AgentError as exc: print('idle timeout: '+str(exc),file=sys.stderr)
+        await self.check_daemon_idle()
 
     async def shutdown(self):
         self.closing=True

@@ -239,9 +239,65 @@ class TransportTests(McpHarness, unittest.IsolatedAsyncioTestCase):
                 else: self.assertIn('Completed: done',result['runs'][0]['result']['text'])
                 await self.tool('pi_close_agent',{'agent_id':run['agent_id'],'request_id':'close-'+task})
 
+    async def wait_daemon_exit(self, pid, identity, timeout=8):
+        until = asyncio.get_running_loop().time() + timeout
+        while live_identity(pid, identity) is not False and asyncio.get_running_loop().time() < until:
+            await asyncio.sleep(.05)
+        self.assertIs(live_identity(pid, identity), False, 'Daemon did not auto-stop')
+        self.assertFalse(ipc.exists(self.home), 'Daemon left its IPC endpoint behind')
+
     async def test_ipc_autostart_single_daemon(self):
         a,b=await asyncio.gather(request(self.home,'ping',{}),request(self.home,'ping',{}))
         self.assertEqual(a['pid'],b['pid'])
+
+    async def test_daemon_auto_stops_when_last_subagent_closes_and_restarts_on_demand(self):
+        from subagent_pi.config import load_config
+        cfg = load_config(self.home)
+        self.assertEqual((cfg['resident_idle_timeout_seconds'], cfg['daemon_idle_timeout_seconds']), (300, 300))
+        await self.initialize()
+        scope = (await self.tool('pi_context', {'cwd': str(self.workspace)}))['scope']
+        a = await self.tool('pi_spawn_agent', {'scope': scope, 'task': 'delay=0.1|first', 'access': 'read', 'request_id': 'auto-a'})
+        b = await self.tool('pi_spawn_agent', {'scope': scope, 'task': 'delay=0.1|second', 'access': 'read', 'request_id': 'auto-b'})
+        await self.finished_runs([a['run_id'], b['run_id']], scope=scope)
+        pid = (await request(self.home, 'ping', {}, autostart=False))['pid']
+        identity = process_identity(pid)
+        await self.tool('pi_close_agent', {'scope': scope, 'agent_id': a['agent_id'], 'request_id': 'close-a'})
+        self.assertEqual((await request(self.home, 'ping', {}, autostart=False))['pid'], pid)
+        await self.tool('pi_close_agent', {'scope': scope, 'agent_id': b['agent_id'], 'request_id': 'close-b'})
+        await self.wait_daemon_exit(pid, identity)
+        resumed = await self.tool('pi_followup_task', {'scope': scope, 'agent_id': b['agent_id'], 'message': 'after auto-stop', 'request_id': 'wake-b'})
+        done = await self.tool('pi_wait_agent', {'scope': scope, 'run_ids': [resumed['run_id']], 'timeout_seconds': 8})
+        self.assertEqual(done['runs'][0]['result']['text'], 'Completed: after auto-stop')
+        new_pid = (await request(self.home, 'ping', {}, autostart=False))['pid']
+        self.assertNotEqual(new_pid, pid)
+
+    async def test_daemon_auto_stops_after_idle_timeout_and_waits_for_active_work(self):
+        config = self.home / 'config.toml'
+        config.write_text('daemon_idle_timeout_seconds = 1\n' + config.read_text(), encoding='utf-8')
+        await self.initialize()
+        scope = (await self.tool('pi_context', {'cwd': str(self.workspace)}))['scope']
+        asking = await self.tool('pi_spawn_agent', {'scope': scope, 'task': 'UI_CONFIRM', 'access': 'read', 'request_id': 'idle-ask'})
+        alert = await self.tool('pi_wait_agent', {'scope': scope, 'run_ids': [asking['run_id']], 'timeout_seconds': 8})
+        self.assertEqual(alert['reason'], 'needs_input')
+        pid = (await request(self.home, 'ping', {}, autostart=False))['pid']
+        identity = process_identity(pid)
+        await asyncio.sleep(1.5)
+        self.assertEqual((await request(self.home, 'ping', {}, autostart=False))['pid'], pid)
+        await self.tool('pi_answer_agent', {'scope': scope, 'agent_id': asking['agent_id'],
+            'ui_request_id': alert['questions'][0]['id'], 'answer': True, 'request_id': 'idle-answer'})
+        done = await self.tool('pi_wait_agent', {'scope': scope, 'run_ids': [asking['run_id']], 'timeout_seconds': 8})
+        self.assertEqual(done['runs'][0]['state'], 'completed')
+        await self.wait_daemon_exit(pid, identity)
+        with contextlib.closing(sqlite3.connect(self.home / 'registry.sqlite')) as db:
+            row = db.execute('SELECT state, cleanup FROM agents WHERE id=?', (asking['agent_id'],)).fetchone()
+        self.assertEqual(row, ('dormant', 'verified'))
+        followup = await self.tool('pi_followup_task', {'scope': scope, 'agent_id': asking['agent_id'],
+            'message': 'wake after idle stop', 'request_id': 'idle-wake'})
+        resumed = await self.tool('pi_wait_agent', {'scope': scope, 'run_ids': [followup['run_id']], 'timeout_seconds': 8})
+        self.assertEqual(resumed['runs'][0]['result']['text'], 'Completed: wake after idle stop')
+        await self.tool('pi_close_agent', {'scope': scope, 'agent_id': asking['agent_id'], 'request_id': 'idle-close'})
+        idle_pid = (await request(self.home, 'ping', {}))['pid']
+        await self.wait_daemon_exit(idle_pid, process_identity(idle_pid))
     async def test_cli_spawn_then_mcp_management_same_ledger(self):
         sid=await self.open_scope(); await self.initialize()
         env=os.environ.copy(); env['PI_AGENTS_HOME']=str(self.home)

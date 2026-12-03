@@ -6,8 +6,9 @@ max_agents_per_scope = 16
 rpc_timeout_seconds = 20
 startup_timeout_seconds = 30
 default_idle_timeout_seconds = 1800
-# Settled resident unload threshold, separate from model silence.
-resident_idle_timeout_seconds = 1800
+# Settled resident unload and idle daemon auto-stop thresholds (default 5 minutes).
+resident_idle_timeout_seconds = 300
+daemon_idle_timeout_seconds = 300
 max_wait_seconds = 3600
 event_max_count_per_agent = 20000
 

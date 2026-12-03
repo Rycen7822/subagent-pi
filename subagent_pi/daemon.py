@@ -23,6 +23,16 @@ async def serve(home: Path):
     try:
         runtime=Runtime(home)
         ipc.remove(home)
+        server=None
+        def begin_shutdown():
+            if runtime.shutdown_requested.is_set():
+                return
+            ipc.remove(home)
+            if server is not None:
+                server.close()
+            runtime.shutdown_requested.set()
+        runtime.on_shutdown_requested=begin_shutdown
+        runtime.has_active_clients=lambda: bool(clients or operations)
         async def handle(reader,writer):
             current=asyncio.current_task(); clients.add(current)
             job=None; disconnected=None; reservation=None; delivered=None; op=None
@@ -30,6 +40,8 @@ async def serve(home: Path):
                 try:
                     check_peer(writer)
                     req=await asyncio.wait_for(read_frame(reader),10)
+                    if runtime.shutdown_requested.is_set():
+                        raise AgentError('daemon_stopping','Daemon is shutting down; reconnect to start a fresh daemon')
                     if not isinstance(req,dict): raise AgentError('invalid_request','Expected an object')
                     if req.get('v')!=PROTOCOL_VERSION: raise AgentError('version_mismatch','Client/daemon protocol versions differ; drain and restart the daemon')
                     op=req.get('op'); params=req.get('params',{})
@@ -60,6 +72,7 @@ async def serve(home: Path):
                         await asyncio.gather(disconnected,return_exceptions=True)
                     value=await asyncio.shield(job)
                     if track_delivery: await runtime.parent_notifications.settle_delivery(reservation,op,value)
+                    runtime.maybe_auto_stop(bool((clients-{current}) or (operations-({job} if job else set()))))
                     reply={'ok':True,'result':value}
                 except AgentError as e: reply={'ok':False,'error':e.as_dict()}
                 except (json.JSONDecodeError,UnicodeDecodeError): reply={'ok':False,'error':{'code':'invalid_json','message':'Invalid JSON request'}}
@@ -79,22 +92,23 @@ async def serve(home: Path):
                 runtime.parent_notifications.release_delivery(reservation,op,delivered)
                 clients.discard(current)
                 await close_writer(writer)
+                runtime.maybe_auto_stop()
         server=await ipc.serve(handle,home)
         loop=asyncio.get_running_loop()
         if not IS_WINDOWS:
-            for sig in (signal.SIGINT,signal.SIGTERM): loop.add_signal_handler(sig,runtime.shutdown_requested.set)
+            for sig in (signal.SIGINT,signal.SIGTERM): loop.add_signal_handler(sig,begin_shutdown)
         runtime.notify()  # Deliver durable pending attention, including restart reconciliation.
         watchdog=asyncio.create_task(runtime.idle_loop())
         async with server:
             await runtime.shutdown_requested.wait()
-        # New mutations stop at socket close. Give admitted operations a bounded drain window.
-        if operations:
-            _,pending=await asyncio.wait(operations,timeout=35)
-            for t in pending: t.cancel()
-            await asyncio.gather(*pending,return_exceptions=True)
+        # New mutations stop at socket close. Give admitted operations and replies a bounded drain window.
+        for tasks,limit in ((operations,35),(clients,10)):
+            if tasks:
+                _,pending=await asyncio.wait(tasks,timeout=limit)
+                for t in pending: t.cancel()
+                await asyncio.gather(*pending,return_exceptions=True)
         watchdog.cancel(); await asyncio.gather(watchdog,return_exceptions=True)
         await runtime.shutdown()
-        for t in list(clients): t.cancel()
     finally:
         ipc.remove(home)
         locks.unlock(fd); os.close(fd)

@@ -9,7 +9,7 @@ DEFAULT = {
     'max_resident_agents': 4, 'max_agents_per_scope': 16,
     'rpc_timeout_seconds': 20, 'startup_timeout_seconds': 30,
     'default_idle_timeout_seconds': 1800, 'max_wait_seconds': MAX_WAIT_SECONDS,
-    'resident_idle_timeout_seconds': 1800,
+    'resident_idle_timeout_seconds': 300, 'daemon_idle_timeout_seconds': 300,
     'event_max_count_per_agent': 20000,
     'inheritance': {'enabled': True, 'skills': True, 'mcp': True, 'host_source': 'auto',
                     'codex_home': None, 'agy_home': None, 'child_env': [], 'mcp_protocol_mode': 'auto'},

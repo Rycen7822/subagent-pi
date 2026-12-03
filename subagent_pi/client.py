@@ -47,21 +47,27 @@ async def connect_daemon(home,autostart):
         if not autostart: raise AgentError('daemon_unavailable','Daemon is not running')
         private_dir(home)
         log=home/'daemon.log'
-        if log.exists() and log.stat().st_size>512*1024:
-            log.replace(home/'daemon.previous.log')
         entry=Path(__file__).resolve().parent.parent/'bin/subagent-pi'
         env=os.environ.copy(); env['PI_AGENTS_HOME']=str(home)
-        with log.open('ab') as f:
-            options=({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
-                     if IS_WINDOWS else {'start_new_session': True})
-            subprocess.Popen([python_executable(),str(entry),'daemon','run'],stdin=subprocess.DEVNULL,
-                             stdout=f,stderr=f,env=env,cwd=home,close_fds=True,**options)
+        options=({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+                 if IS_WINDOWS else {'start_new_session': True})
+        def spawn_daemon():
+            if log.exists() and log.stat().st_size>512*1024:
+                log.replace(home/'daemon.previous.log')
+            with log.open('ab') as f:
+                return subprocess.Popen([python_executable(),str(entry),'daemon','run'],stdin=subprocess.DEVNULL,
+                                        stdout=f,stderr=f,env=env,cwd=home,close_fds=True,**options)
+        proc=spawn_daemon()
         until=time.monotonic()+8
         while True:
             try: reader,writer=await connect(); break
             except (FileNotFoundError,ConnectionRefusedError):
                 if time.monotonic()>until: raise AgentError('daemon_start_failed',f'Cannot start daemon; inspect {log}')
                 await asyncio.sleep(.05)
+                if proc.poll()==0:
+                    try: reader,writer=await connect(); break
+                    except (FileNotFoundError,ConnectionRefusedError):
+                        proc=spawn_daemon()
     return reader,writer
 
 async def request(home,op,params,timeout=45,autostart=True,source=None,on_result=None):
@@ -70,14 +76,22 @@ async def request(home,op,params,timeout=45,autostart=True,source=None,on_result
         # One budget covers connect, request backpressure and the response.
         # A client timeout never retries or cancels a daemon-owned mutation.
         async with asyncio.timeout(timeout):
-            reader,writer=await connect_daemon(home,autostart)
             frame={'v':PROTOCOL_VERSION,'op':op,'params':params}
             if op in DELIVERY_OPS and on_result is not None: frame['delivery_receipt']=True
             if source is not None: frame['source']=source
-            writer.write((dumps(frame)+'\n').encode()); await writer.drain()
-            response=await read_frame(reader)
-            if not response: raise AgentError('connection_lost','No response; mutation may have committed. Retry the same request_id.')
-            if not response.get('ok'): raise AgentError(**response.get('error',{'code':'protocol_error','message':'Invalid reply'}))
+            while True:
+                reader,writer=await connect_daemon(home,autostart)
+                writer.write((dumps(frame)+'\n').encode()); await writer.drain()
+                response=await read_frame(reader)
+                if not response: raise AgentError('connection_lost','No response; mutation may have committed. Retry the same request_id.')
+                if not response.get('ok'):
+                    err=response.get('error',{'code':'protocol_error','message':'Invalid reply'})
+                    if err.get('code')=='daemon_stopping':
+                        await close_writer(writer); writer=None
+                        if not autostart: raise AgentError('daemon_unavailable','Daemon is not running')
+                        await asyncio.sleep(.05); continue
+                    raise AgentError(**err)
+                break
             if on_result is not None: await on_result(response['result'])
         if op in DELIVERY_OPS and on_result is not None:
             # Output has succeeded. A failed delivery receipt must never turn it

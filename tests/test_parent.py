@@ -267,6 +267,29 @@ else:
         self.assertEqual(self.recalls(),[expected,expected])
         self.assertEqual(len(self.queued()),1)
 
+    async def test_close_waits_for_pending_notification_then_auto_stops_daemon(self):
+        from subagent_pi.common import process_identity, live_identity
+        sid=await self.open_parent()
+        run=await self.parent_tool('pi_spawn_agent',{'request_id':'done','task':'done','access':'read'})
+        await self.settled_notifications(sid,1)
+        hold=self.codex_home/'hold-recall'; hold.touch()
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(self.home/'registry.sqlite')) as db, db:
+            db.execute('UPDATE parent_notifications SET handled=1')
+        pid=(await request(self.home,'ping',{},autostart=False))['pid']
+        identity=process_identity(pid)
+        await self.parent_tool('pi_close_agent',{'scope':sid,'agent_id':run['agent_id'],'request_id':'close-held'})
+        async with asyncio.timeout(5):
+            while not self.recalls(): await asyncio.sleep(.01)
+        self.assertEqual((await request(self.home,'ping',{},autostart=False))['pid'],pid)
+        hold.unlink()
+        until=asyncio.get_running_loop().time()+8
+        while live_identity(pid,identity) is not False and asyncio.get_running_loop().time()<until:
+            await asyncio.sleep(.05)
+        self.assertIs(live_identity(pid,identity),False)
+        with contextlib.closing(sqlite3.connect(self.home/'registry.sqlite')) as db:
+            self.assertEqual(db.execute('SELECT state FROM parent_notifications WHERE scope=?',(sid,)).fetchall(),[('recalled',)])
+
     async def test_restart_during_unconsumed_wait_withdrawal_restores_wakeup(self):
         sid=await self.open_parent()
         await self.parent_tool('pi_spawn_agent',{'request_id':'done','task':'done','access':'read'})
