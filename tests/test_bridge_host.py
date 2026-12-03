@@ -22,17 +22,9 @@ def find_pi_dir() -> Path | None:
     exe = shutil.which('pi')
     if not exe:
         return None
-    real = Path(exe).resolve()
-    current_file = real.parent.parent / 'install' / 'current-version'
-    candidates = [real.parent, *real.parents]
-    if current_file.is_file():
-        ver = current_file.read_text(encoding='utf-8').strip()
-        if ver and ver not in {'.', '..'}:
-            candidates.insert(0, real.parent.parent / 'install' / 'releases' / ver / 'node_modules' / '@earendil-works' / 'pi-coding-agent')
-    for parent in candidates:
-        if (parent / 'dist' / 'index.d.ts').is_file():
-            return parent
-    return None
+    sys.path.insert(0, str(ROOT))
+    from subagent_pi.worker import pi_install_roots
+    return next((p for p in pi_install_roots(Path(exe)) if (p / 'dist' / 'index.d.ts').is_file()), None)
 
 def free_port() -> int:
     with socket.socket() as s:

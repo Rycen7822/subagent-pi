@@ -267,6 +267,25 @@ def check_surface(report):
 
 MIN_PI_VERSION = (1, 7, 0)
 
+def pi_install_roots(executable: Path):
+    """Candidate directories for a Pi executable, including Pi's managed release layout."""
+    real = executable.resolve()
+    roots = list(real.parents)[:5]
+    agent_dir = real.parent.parent
+    current_file = agent_dir/'install/current-version'
+    if current_file.is_file():
+        try: current_ver = current_file.read_text(encoding='utf-8').strip()
+        except OSError: current_ver = ''
+        if current_ver and re.fullmatch(r'[0-9A-Za-z._+-]+', current_ver) and current_ver not in {'.', '..'}:
+            roots.insert(0, agent_dir/'install/releases'/current_ver/'node_modules/@earendil-works/pi-coding-agent')
+    if IS_WINDOWS:
+        from .executables import argv as executable_argv
+        resolved = executable_argv(str(real))
+        if len(resolved) > 1:
+            roots = list(Path(resolved[1]).resolve().parents)[:5] + roots
+        roots = [c for d in roots for c in (d, d/'node_modules/@earendil-works/pi-coding-agent')]
+    return roots
+
 def managed_command(argv):
     """Locate the SDK beside the chosen Pi executable; never edit that install.
 
@@ -274,21 +293,7 @@ def managed_command(argv):
     fake in tests). Boot verifies the plugin protocol before accepting either.
     """
     import shutil
-    executable = Path(argv[0]).resolve()
-    roots=list(executable.parents)[:5]
-    current_file = executable.parent.parent/'install/current-version'
-    if current_file.is_file():
-        try: current_ver = current_file.read_text(encoding='utf-8').strip()
-        except OSError: current_ver = ''
-        if current_ver and re.fullmatch(r'[0-9A-Za-z._+-]+', current_ver) and current_ver not in {'.', '..'}:
-            roots.insert(0, executable.parent.parent/'install/releases'/current_ver/'node_modules/@earendil-works/pi-coding-agent')
-    if IS_WINDOWS:
-        from .executables import argv as executable_argv
-        resolved=executable_argv(str(executable))
-        if len(resolved)>1:
-            roots=list(Path(resolved[1]).resolve().parents)[:5]+roots
-        roots=[candidate for directory in roots for candidate in (directory,directory/'node_modules/@earendil-works/pi-coding-agent')]
-    for directory in roots:
+    for directory in pi_install_roots(Path(argv[0])):
         manifest = directory/'package.json'
         if not manifest.is_file(): continue
         try: package = json.loads(manifest.read_text(encoding="utf-8"))

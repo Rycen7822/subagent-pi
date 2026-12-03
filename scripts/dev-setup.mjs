@@ -20,12 +20,13 @@ const which = (cmd) => {
 const exe = which('pi');
 if (!exe) throw new Error('pi executable not found; install Pi first');
 const real = realpathSync(exe);
+const agentDir = dirname(dirname(real));
+const currentVersionFile = join(agentDir, 'install', 'current-version');
 let piDir = null;
-const currentVersionFile = join(dirname(dirname(real)), 'install', 'current-version');
 if (existsSync(currentVersionFile)) {
-  const currentVersion = readFileSync(currentVersionFile, 'utf8').trim();
-  if (/^[0-9A-Za-z._+-]+$/.test(currentVersion) && currentVersion !== '.' && currentVersion !== '..') {
-    const candidate = join(dirname(dirname(real)), 'install', 'releases', currentVersion, 'node_modules', '@earendil-works', 'pi-coding-agent');
+  const ver = readFileSync(currentVersionFile, 'utf8').trim();
+  if (/^[0-9A-Za-z._+-]+$/.test(ver) && ver !== '.' && ver !== '..') {
+    const candidate = join(agentDir, 'install', 'releases', ver, 'node_modules', '@earendil-works', 'pi-coding-agent');
     if (existsSync(join(candidate, 'dist', 'index.d.ts'))) piDir = candidate;
   }
 }
